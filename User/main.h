@@ -2,24 +2,21 @@
 #define __MAIN_H
 
 #include <stdint.h>
-
-/// 定义基础信息
-typedef enum __bool { False = 0, True = 1 } bool;
-typedef enum { CW = 1, CCW = -1 } Direction;
-#define ABS(x) ((x) > 0 ? (x) : -(x)) // 求绝对值
-#define MIN(a, b) ((a) < (b) ? (a) : (b)) // 求最小值
-#define MAX(a, b) ((a) > (b) ? (a) : (b)) // 求最大值
-#define LIMIT(x, min, max) (x) = (((x) <= (min)) ? (min) : (((x) >= (max)) ? (max) : (x))) // 限幅
+#include "define.h"
 
 /// 定义系统信息
 #define TIMER_PRESCALER 3  // 定时器预分频数
 #define TIMER_PERIOD 1000  // 定时器周期
 #define FOC_CONTROL_FREQ 20000	// FOC控制频率 = PWM频率(中央对齐模式,频率减半)(120MHz / 3 / 2 / 1000 = 20kHz)
 #define FOC_CONTROL_PERIOD (1.0F / FOC_CONTROL_FREQ)    // FOC控制周期
+#define CONFIG_CHANGED_FLAG_ADDR (0x0803B000)   // 配置改变标志位地址
+#define SYSTEM_CONFIG_INFO_ADDR (CONFIG_CHANGED_FLAG_ADDR + 1)  // 系统配置信息地址
+#define ANTICOGING_TABLE_ADDR (0x0803B800)  // 抗齿槽力矩表地址
 
 // 定义编码器信息
 #define ENCODER_PULSE 16383	// 编码器最大计数值(2^n-1)(n代表编码器位数)
 #define ANTICOGING_TABLE_NUM 4096	// 抗齿槽力矩表大小(<=4096)
+_Static_assert(ANTICOGING_TABLE_NUM <= 4096, "ANTICOGING_TABLE_NUM must be less than or equal to 4096");
 #define ANTICOGING_INCREMENT (int8_t)((ENCODER_PULSE + 1) / ANTICOGING_TABLE_NUM)	// 抗齿槽力矩对应位置增量
 #define Encoder_DT FOC_CONTROL_PERIOD // 编码器数值更新周期
 
@@ -68,6 +65,7 @@ typedef enum __ErrorType
     Error_Unknown = 0xFF,   // 未知错误
 }ErrorType; //错误类型
 
+#pragma pack(1)
 typedef struct
 {
     uint8_t MotorID;    //电机ID
@@ -89,6 +87,7 @@ typedef struct
     uint8_t HeartbeatFlag;	//心跳是否开启标志
     uint8_t HeartbeatCycle;	//心跳周期(单位:ms)
 }SystemConfigInfo;	//系统配置信息
+#pragma pack()
 extern volatile SystemConfigInfo const* const SystemInfo;
 
 #endif // __MAIN_H

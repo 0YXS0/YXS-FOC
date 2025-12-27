@@ -4,7 +4,7 @@
 #include "math.h"
 #include "main.h"
 #include "Encoder.h"
-#include "MMPrintf.h"
+#include "Log.h"
 
 #define NULL 0
 
@@ -526,7 +526,7 @@ int8_t AnticoggingCalibration(MotorInfo* info, uint8_t Flag)
         if(fabsf(Diff) < Increment / 5.0F && fabsf(Encoder.Speed) < 0.15F)
         {/// 到达目标位置
             info->AnticogongTorqueTable[index++] = info->PIDInfoSpeed.integral * info->PIDInfoSpeed.Ki; // 记录校准力矩
-            MM_printf("index:%d, Torque:%.6f\n", index - 1, info->AnticogongTorqueTable[index - 1]);    // 打印校准力矩
+            Log_Printf("index:%d, Torque:%.6f\n", index - 1, info->AnticogongTorqueTable[index - 1]);    // 打印校准力矩
             info->TargetAngle += Increment;  // 下一个目标位置
             LoopCount = 0;  // 重置计数
         }

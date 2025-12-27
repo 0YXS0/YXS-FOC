@@ -1,14 +1,18 @@
 #include "USART.h"
 #include "stdio.h"
 #include "stdarg.h"
-#include "gd32f30x.h"
 #include "stdlib.h"
+#include "lwrb/lwrb.h"
+#include "gd32f30x.h"
 #include "Command.h"
 
-#define USART1_RX_SIZE  128
-#define USART1_TX_SIZE  128
-char USART1RX_Buffer[USART1_RX_SIZE] = { 0 };    //串口1接收缓存
-// uint8_t USART1TX_Buffer[USART1_TX_SIZE] = { 0 };    //串口1发送缓存
+#define USART1_RX_SIZE 256
+#define USART1_TX_SIZE 4096
+static char USART1RX_Buffer[USART1_RX_SIZE] __attribute__((aligned(4))) = { 0 };   //串口1接收缓存
+static char USART1TX_Buffer[USART1_TX_SIZE] __attribute__((aligned(4))) = { 0 };   //串口1发送缓存
+lwrb_t Usart1RxRingBuffer; //串口1接收环形缓冲区
+lwrb_t Usart1TxRingBuffer; //串口1发送环形缓冲区
+uint32_t CurUsart1TxDataSize = 0;   //当前串口1正在发送的数据大小
 
 /// @brief 串口DMA配置
 static void UsartDmaConfig(void)
@@ -23,33 +27,35 @@ static void UsartDmaConfig(void)
     dma_deinit(DMA0, DMA_CH6);  //复位DMA0通道6
 
     //配置DMA0通道5(Usart1_RX)
-    dma_init_Usart1_RX.direction = DMA_PERIPHERAL_TO_MEMORY;        //方向:外设到内存
-    dma_init_Usart1_RX.memory_addr = (uint32_t)USART1RX_Buffer;     //内存地址
-    dma_init_Usart1_RX.memory_inc = DMA_MEMORY_INCREASE_ENABLE;     //内存地址自增
-    dma_init_Usart1_RX.memory_width = DMA_MEMORY_WIDTH_8BIT;        //内存数据宽度
-    dma_init_Usart1_RX.number = (uint32_t)USART1_RX_SIZE;           //数据传输量
+    dma_init_Usart1_RX.direction = DMA_PERIPHERAL_TO_MEMORY;    //方向:外设到内存
+    dma_init_Usart1_RX.memory_addr = (uint32_t)USART1RX_Buffer; //内存地址
+    dma_init_Usart1_RX.memory_inc = DMA_MEMORY_INCREASE_ENABLE; //内存地址自增
+    dma_init_Usart1_RX.memory_width = DMA_MEMORY_WIDTH_8BIT;    //内存数据宽度
+    dma_init_Usart1_RX.number = (uint32_t)USART1_RX_SIZE;       //数据传输量
     dma_init_Usart1_RX.periph_addr = (uint32_t)(&USART_DATA(USART1));   //外设地址
-    dma_init_Usart1_RX.periph_inc = DMA_PERIPH_INCREASE_DISABLE;        //外设地址不自增
-    dma_init_Usart1_RX.periph_width = DMA_PERIPHERAL_WIDTH_8BIT;        //外设数据宽度
+    dma_init_Usart1_RX.periph_inc = DMA_PERIPH_INCREASE_DISABLE;    //外设地址不自增
+    dma_init_Usart1_RX.periph_width = DMA_PERIPHERAL_WIDTH_8BIT;    //外设数据宽度
     dma_init_Usart1_RX.priority = DMA_PRIORITY_LOW; //优先级为低
     dma_init(DMA0, DMA_CH5, &dma_init_Usart1_RX);
-    dma_circulation_disable(DMA0, DMA_CH5); //禁止循环传输
+    dma_circulation_enable(DMA0, DMA_CH5); //允许循环传输
 
     //配置DMA0通道6(Usart1_TX)
-    dma_init_Usart1_TX.direction = DMA_MEMORY_TO_PERIPHERAL;        //方向:内存到外设
-    dma_init_Usart1_TX.memory_addr = (uint32_t)NULL;     //内存地址
-    dma_init_Usart1_TX.memory_inc = DMA_MEMORY_INCREASE_ENABLE;     //内存地址自增
-    dma_init_Usart1_TX.memory_width = DMA_MEMORY_WIDTH_8BIT;        //内存数据宽度
-    dma_init_Usart1_TX.number = (uint32_t)0;           //数据传输量
+    dma_init_Usart1_TX.direction = DMA_MEMORY_TO_PERIPHERAL;    //方向:内存到外设
+    dma_init_Usart1_TX.memory_addr = (uint32_t)NULL;    //内存地址
+    dma_init_Usart1_TX.memory_inc = DMA_MEMORY_INCREASE_ENABLE; //内存地址自增
+    dma_init_Usart1_TX.memory_width = DMA_MEMORY_WIDTH_8BIT;    //内存数据宽度
+    dma_init_Usart1_TX.number = (uint32_t)0;    //数据传输量
     dma_init_Usart1_TX.periph_addr = (uint32_t)(&USART_DATA(USART1));   //外设地址
-    dma_init_Usart1_TX.periph_inc = DMA_PERIPH_INCREASE_DISABLE;        //外设地址不自增
-    dma_init_Usart1_TX.periph_width = DMA_PERIPHERAL_WIDTH_8BIT;        //外设数据宽度
+    dma_init_Usart1_TX.periph_inc = DMA_PERIPH_INCREASE_DISABLE;    //外设地址不自增
+    dma_init_Usart1_TX.periph_width = DMA_PERIPHERAL_WIDTH_8BIT;    //外设数据宽度
     dma_init_Usart1_TX.priority = DMA_PRIORITY_LOW; //优先级为低
     dma_init(DMA0, DMA_CH6, &dma_init_Usart1_TX);
-    dma_circulation_disable(DMA0, DMA_CH6); //禁止循环传输
-
+    dma_circulation_disable(DMA0, DMA_CH6); //允许循环传输
     dma_memory_to_memory_disable(DMA0, DMA_CH5);    //禁止内存到内存传输
     dma_memory_to_memory_disable(DMA0, DMA_CH6);    //禁止内存到内存传输
+
+    dma_interrupt_enable(DMA0, DMA_CH6, DMA_INT_FTF); //使能DMA0通道6传输完成中断
+    nvic_irq_enable(DMA0_Channel6_IRQn, 1, 1);  //使能DMA0通道6中断
 
     dma_channel_enable(DMA0, DMA_CH5);  //使能DMA0通道5
     dma_channel_disable(DMA0, DMA_CH6); //使能DMA0通道6
@@ -82,36 +88,51 @@ void UsartConfig(void)
     usart_dma_transmit_config(USART1, USART_TRANSMIT_DMA_ENABLE);    // 使能USART1的DMA接收
     usart_dma_receive_config(USART1, USART_RECEIVE_DMA_ENABLE);    // 使能USART1的DMA发送
 
-    nvic_irq_enable(USART1_IRQn, 1, 1); //使能USART1中断
-    usart_interrupt_enable(USART1, USART_INT_IDLE);    //使能USART1空闲中断
+    nvic_irq_enable(USART1_IRQn, 1, 1); // 使能USART1中断
+    usart_interrupt_enable(USART1, USART_INT_IDLE);    // 使能USART1空闲中断
 
     UsartDmaConfig( ); // 配置串口1 DMA
 
     usart_enable(USART1);   // 使能串口
+
+    lwrb_init(&Usart1RxRingBuffer, USART1RX_Buffer, USART1_RX_SIZE); // 初始化串口1接收环形缓冲区
+    lwrb_init(&Usart1TxRingBuffer, USART1TX_Buffer, USART1_TX_SIZE); // 初始化串口1发送环形缓冲区
 }
 
 /// @brief 串口1 中断处理函数
 void USART1_IRQHandler(void)
 {
+    static uint32_t lastOffset = 0; // 上次处理数据偏移量
     if(usart_interrupt_flag_get(USART1, USART_INT_FLAG_IDLE) == SET)
     {
-        usart_data_receive(USART1);     //清USART_INT_FLAG_IDLE标志位
-        dma_channel_disable(DMA0, DMA_CH5); //关闭DMA0通道5 
-        dma_flag_clear(DMA0, DMA_CH5, DMA_INTF_FTFIF);  //清DMA0通道5标志位
+        usart_data_receive(USART1); // 清USART_INT_FLAG_IDLE标志位
 
-        UsartCommandAnalyze(USART1RX_Buffer);    //串口命令解析
+        uint32_t currentOffset = USART1_RX_SIZE - dma_transfer_number_get(DMA0, DMA_CH5); // 当前数据偏移量
+        uint32_t recvSize = currentOffset >= lastOffset
+            ? (currentOffset - lastOffset)
+            : (USART1_RX_SIZE - lastOffset + currentOffset);
+        lwrb_advance(&Usart1RxRingBuffer, recvSize);    // 更新环形缓冲区写指针
+        lastOffset = currentOffset;
+    }
+}
 
-        dma_transfer_number_config(DMA0, DMA_CH5, USART1_RX_SIZE);      //重新设置数据传输量
-        dma_channel_enable(DMA0, DMA_CH5);      //使能DMA0通道5
+/// @brief DMA0通道6中断处理函数
+void DMA0_Channel6_IRQHandler(void)
+{
+    if(dma_interrupt_flag_get(DMA0, DMA_CH6, DMA_INT_FLAG_FTF))
+    {/// 传输完成中断
+        dma_interrupt_flag_clear(DMA0, DMA_CH6, DMA_INT_FLAG_FTF);  // 清除传输完成中断标志
+        lwrb_skip(&Usart1TxRingBuffer, CurUsart1TxDataSize);
+        CurUsart1TxDataSize = 0;
     }
 }
 
 /// @brief 串口DMA发送
 /// @param data 数据指针
 /// @param dataSize 数据大小
-void UsartDmaSend(uint8_t* data, uint8_t dataSize)
+static void UsartDmaSend(uint8_t* data, uint8_t dataSize)
 {
-    while(dma_transfer_number_get(DMA0, DMA_CH6) != 0);    //等待DMA通道6传输完成
+    while(dma_transfer_number_get(DMA0, DMA_CH6) != 0);    // 等待DMA通道6传输完成
 
     dma_channel_disable(DMA0, DMA_CH6);
 
@@ -121,31 +142,25 @@ void UsartDmaSend(uint8_t* data, uint8_t dataSize)
     dma_channel_enable(DMA0, DMA_CH6);
 }
 
-#if 0
-
-/// @brief 重定向c库函数printf到USART1
-int fputc(int ch, FILE* f)
+/// @brief 串口发送环形缓冲区数据
+void UsartFlushBuffer(void)
 {
-    usart1_send_data((uint8_t*)&ch, 1);
-    return ch;
+    if(dma_transfer_number_get(DMA0, DMA_CH6) == 0)
+    {/// 上次发送完成，可以发送新数据
+        uint32_t canSendSize = lwrb_get_linear_block_read_length(&Usart1TxRingBuffer);
+        if(canSendSize > 0)
+        {
+            uint8_t* sendAddr = (uint8_t*)lwrb_get_linear_block_read_address(&Usart1TxRingBuffer);
+            dma_channel_disable(DMA0, DMA_CH6);
+            dma_memory_address_config(DMA0, DMA_CH6, (uint32_t)sendAddr);
+            dma_transfer_number_config(DMA0, DMA_CH6, canSendSize);
+            CurUsart1TxDataSize = canSendSize;
+            dma_channel_enable(DMA0, DMA_CH6);
+        }
+    }
 }
 
-//配合浮点数转化使用
-
-//将浮点数转化为4个字节数据存放在byte[4]中
-void Float_to_Byte(float f, unsigned char byte[ ])
-{
-    FloatLongType fl;
-    fl.fdata = f;
-    byte[0] = (unsigned char)fl.ldata;
-    byte[1] = (unsigned char)(fl.ldata >> 8);
-    byte[2] = (unsigned char)(fl.ldata >> 16);
-    byte[3] = (unsigned char)(fl.ldata >> 24);
-}
-
-#endif
-
-typedef union
+typedef union __FloatLongType
 {
     float fdata;
     uint32_t ldata;
@@ -154,7 +169,7 @@ typedef union
 /// @brief 打印调试信息函数(配合VOFA+使用)
 /// @param Num 可变参数个数
 /// @param ... 可变参数(float类型)
-void JustFloatShow(int Num, ...)	//Justfloat 数据协议
+void JustFloatShow(int Num, ...)	// Justfloat 数据协议
 {
     va_list args;
     va_start(args, Num);
@@ -162,7 +177,7 @@ void JustFloatShow(int Num, ...)	//Justfloat 数据协议
     static FloatLongType fl;
     static uint8_t t = 0;
 
-    for(uint8_t i = 0; i < Num; i++)	//发送数据
+    for(uint8_t i = 0; i < Num; i++)	// 发送数据
     {
         t = i * 4;
         fl.fdata = va_arg(args, double);
@@ -179,5 +194,5 @@ void JustFloatShow(int Num, ...)	//Justfloat 数据协议
     data[t + 2] = 0x80;
     data[t + 3] = 0x7f;
 
-    UsartDmaSend(data, (Num + 1) * 4);    //dma发送数据
+    UsartDmaSend(data, (Num + 1) * 4);    // dma发送数据
 }

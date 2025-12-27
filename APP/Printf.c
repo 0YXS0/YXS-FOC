@@ -1,4 +1,4 @@
-#include "MMPrintf.h"
+#include "Printf.h"
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
@@ -33,7 +33,7 @@ static int skip_atoi(const char** s)
 /// @param size 字符串长度
 /// @param precision 数字长度(精度)
 /// @param flags 选项
-/// @return 
+/// @return 返回转换后字符串指针
 static char* number(char* str, uint32_t* num, int base, int size, int precision, int flags)
 {
     char pad, sign, tmp[36];
@@ -192,6 +192,11 @@ static char* number(char* str, uint32_t* num, int base, int size, int precision,
     return str;
 }
 
+/// @brief 格式化字符串并输出到指定缓冲区
+/// @param buf 输出缓冲区指针
+/// @param fmt 格式化字符串
+/// @param args 可变参数列表
+/// @return 返回输出字符串长度
 int vsprintf(char* buf, const char* fmt, va_list args)
 {
     int len;
@@ -454,7 +459,10 @@ int vsprintf(char* buf, const char* fmt, va_list args)
     return i;
 }
 
-// 结果按格式输出字符串到 buf
+/// @brief 将格式化字符串输出到字符串缓冲区
+/// @param buf 输出缓冲区
+/// @param fmt 格式化字符串
+/// @return 输出字符串长度
 int sprintf(char* buf, const char* fmt, ...)
 {
     va_list args;
@@ -466,7 +474,7 @@ int sprintf(char* buf, const char* fmt, ...)
 
 /// @brief 使用串口打印信息函数
 /// @param fmt 格式化字符串
-void MM_printf(const char* fmt, ...)
+void Printf(const char* fmt, ...)
 {
     static char data[128];
     static uint8_t len = 0;
@@ -481,5 +489,16 @@ void MM_printf(const char* fmt, ...)
     if(len > 0) UsartDmaSend((uint8_t*)data, len);
 }
 
+void PrintfLazy(const char* fmt, ...)
+{
+    static char data[128];
+    static uint8_t len = 0;
+    va_list args;
 
+    va_start(args, fmt);
+    len = vsprintf(data, fmt, args);
+    va_end(args);
+
+    if(len > 0) UsartDmaSend((uint8_t*)data, len);
+}
 

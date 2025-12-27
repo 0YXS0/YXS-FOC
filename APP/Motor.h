@@ -23,12 +23,12 @@ typedef enum __MotorMode
 typedef struct __MotorInfo
 {
     uint8_t MotorID;    // 电机ID
-    MotorMode CurMode;  // 当前模式
-    MotorMode NextMode; // 下一个模式
     uint8_t PolePairs;  // 电机极对数
-    uint32_t MAXPulse;  // PWM定时器最大计数值
     int8_t Direction;   // 电机转向
     int8_t ReductionRatio;  // 减速比
+    MotorMode CurMode;  // 当前模式
+    MotorMode NextMode; // 下一个模式
+    uint32_t MAXPulse;  // PWM定时器最大计数值
     float Resistance;   // 电机电阻
     float Inductance;   // 电机电感
     float MaxCurrent;   // 最大电流(电机能够承受的最大电流)
