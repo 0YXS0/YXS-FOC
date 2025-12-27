@@ -4,7 +4,6 @@
 #include <string.h>
 #include <stdint.h>
 #include "USART.h"
-#include "gd32f30x_dma.h"
 
 #define ZEROPAD 0x01 // 填充零
 #define SIGN 0x02    // unsigned/signed long
@@ -474,31 +473,19 @@ int sprintf(char* buf, const char* fmt, ...)
 
 /// @brief 使用串口打印信息函数
 /// @param fmt 格式化字符串
-void Printf(const char* fmt, ...)
+void TinyPrintf(const char* fmt, ...)
 {
-    static char data[128];
-    static uint8_t len = 0;
-    va_list args;
-
-    while(dma_transfer_number_get(DMA0, DMA_CH6) != 0);    //等待DMA通道6传输完成
-
-    va_start(args, fmt);
-    len = vsprintf(data, fmt, args);
-    va_end(args);
-
-    if(len > 0) UsartDmaSend((uint8_t*)data, len);
-}
-
-void PrintfLazy(const char* fmt, ...)
-{
-    static char data[128];
-    static uint8_t len = 0;
+    static char buffer[256];
+    uint32_t len = 0;
     va_list args;
 
     va_start(args, fmt);
-    len = vsprintf(data, fmt, args);
+    len = vsprintf(buffer, fmt, args);
     va_end(args);
 
-    if(len > 0) UsartDmaSend((uint8_t*)data, len);
+    if(len > 0)
+    {
+        lwrb_write(&Usart1TxRingBuffer, buffer, len);
+    }
 }
 

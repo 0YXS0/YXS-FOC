@@ -87,16 +87,9 @@ void MotorInfoUpdate(void)
     memcpy(motor.AnticogongTorqueTable, (float*)(ANTICOGING_TABLE_ADDR), ANTICOGING_TABLE_NUM * sizeof(float));	// 读取抗齿槽力矩表
 }
 
-static int LwprintfOutPut(int ch, struct lwprintf_s* lwobj)
+int main(void)
 {
-    lwrb_write(&Usart1TxRingBuffer, &ch, 1);
-    return ch;
-}
-
-int main( )
-{
-    uint8_t data = 0;
-    uint32_t Value = 0;
+    uint32_t temp = 0;
     static lwpkt_t lwpkt;       // lwpkt结构体
     nvic_priority_group_set(NVIC_PRIGROUP_PRE2_SUB2);   // 设置中断分组
     SystickConfig( );
@@ -111,7 +104,6 @@ int main( )
     CanConfig(motor.MotorID);	// CAN配置
     UsartConfig( );	// 串口初始化
     Log_Init( );  // 日志模块初始化
-    lwprintf_init(LwprintfOutPut);  // lwprintf初始化
     lwpkt_init(&lwpkt, &Usart1TxRingBuffer, &Usart1RxRingBuffer);   // lwpkt初始化
     lwpkt_set_addr(&lwpkt, motor.MotorID);  // 设置lwpkt地址
     lwshell_init( );    // lwshell初始化
@@ -119,7 +111,7 @@ int main( )
     motor.LimitCurrent = motor.MaxCurrent;	// 电流限制
     motor.AxisLimitSpeed = motor.MaxSpeed / motor.ReductionRatio;	// 速度限制
     motor.LimitSpeed = motor.MaxSpeed;	// 速度限制
-    if(GetEncoderRawCount(&Value) < 0)	// 编码器读取错误
+    if(GetEncoderRawCount(&temp) < 0)	// 编码器读取错误
     {
         motor.ErrorInfo = Error_EncoderReadError;
         Log_Error(LogIndex_Error_EncoderRead);
@@ -155,6 +147,7 @@ int main( )
 
         TaskScheduler( );   //任务调度
         /// @brief 处理串口接收的数据
+        uint8_t data = 0;
         while(lwrb_read(&Usart1RxRingBuffer, &data, 1) == 1)
         {
             uint32_t time = GetNowTime( ) / 1000;   // 获取当前系统时间(ms)

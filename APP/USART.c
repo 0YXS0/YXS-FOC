@@ -12,7 +12,7 @@ static char USART1RX_Buffer[USART1_RX_SIZE] __attribute__((aligned(4))) = { 0 };
 static char USART1TX_Buffer[USART1_TX_SIZE] __attribute__((aligned(4))) = { 0 };   //串口1发送缓存
 lwrb_t Usart1RxRingBuffer; //串口1接收环形缓冲区
 lwrb_t Usart1TxRingBuffer; //串口1发送环形缓冲区
-uint32_t CurUsart1TxDataSize = 0;   //当前串口1正在发送的数据大小
+volatile uint32_t CurUsart1TxDataSize = 0;   //当前串口1正在发送的数据大小
 
 /// @brief 串口DMA配置
 static void UsartDmaConfig(void)
@@ -50,7 +50,7 @@ static void UsartDmaConfig(void)
     dma_init_Usart1_TX.periph_width = DMA_PERIPHERAL_WIDTH_8BIT;    //外设数据宽度
     dma_init_Usart1_TX.priority = DMA_PRIORITY_LOW; //优先级为低
     dma_init(DMA0, DMA_CH6, &dma_init_Usart1_TX);
-    dma_circulation_disable(DMA0, DMA_CH6); //允许循环传输
+    dma_circulation_disable(DMA0, DMA_CH6); //不允许循环传输
     dma_memory_to_memory_disable(DMA0, DMA_CH5);    //禁止内存到内存传输
     dma_memory_to_memory_disable(DMA0, DMA_CH6);    //禁止内存到内存传输
 
@@ -97,6 +97,7 @@ void UsartConfig(void)
 
     lwrb_init(&Usart1RxRingBuffer, USART1RX_Buffer, USART1_RX_SIZE); // 初始化串口1接收环形缓冲区
     lwrb_init(&Usart1TxRingBuffer, USART1TX_Buffer, USART1_TX_SIZE); // 初始化串口1发送环形缓冲区
+    void Usart1TxRbEvtHandle(struct lwrb* buff, lwrb_evt_type_t evt, lwrb_sz_t bp);
 }
 
 /// @brief 串口1 中断处理函数

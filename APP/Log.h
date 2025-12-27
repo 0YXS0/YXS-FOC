@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "lwprintf/lwprintf.h"
+#include "Printf.h"
 
 /// @brief 日志等级
 /// @note 0:无日志; 1:错误日志; 2:警告日志; 3:信息日志; 4:调试日志
@@ -48,7 +49,7 @@
 extern volatile uint8_t _Log_Printf_EnableFlag_;    // 允许日志打印标志
 #undef Log_Printf
 /// @brief 格式化输出日志字符串
-#define Log_Printf(fmt, ...)   do { lwprintf(fmt, ##__VA_ARGS__); } while(0)
+#define Log_Printf(fmt, ...)   do { TinyPrintf(fmt, ##__VA_ARGS__); } while(0)
 #endif
 
 /// @brief 日志索引枚举
