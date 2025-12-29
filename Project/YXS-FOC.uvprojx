@@ -566,11 +566,6 @@
               <FilePath>../APP/CAN.c</FilePath>
             </File>
             <File>
-              <FileName>Delay.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../APP/Delay.c</FilePath>
-            </File>
-            <File>
               <FileName>Encoder.c</FileName>
               <FileType>1</FileType>
               <FilePath>../APP/Encoder.c</FilePath>
@@ -604,11 +599,6 @@
               <FileName>SPI.c</FileName>
               <FileType>1</FileType>
               <FilePath>../APP/SPI.c</FilePath>
-            </File>
-            <File>
-              <FileName>Systick.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../APP/Systick.c</FilePath>
             </File>
             <File>
               <FileName>Timer.c</FileName>
@@ -654,6 +644,11 @@
               <FileName>Printf.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\APP\Printf.c</FilePath>
+            </File>
+            <File>
+              <FileName>Time.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\APP\Time.c</FilePath>
             </File>
           </Files>
         </Group>

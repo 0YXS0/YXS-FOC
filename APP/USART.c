@@ -6,7 +6,7 @@
 #include "gd32f30x.h"
 #include "Command.h"
 
-#define USART1_RX_SIZE 256
+#define USART1_RX_SIZE 512
 #define USART1_TX_SIZE 4096
 static char USART1RX_Buffer[USART1_RX_SIZE] __attribute__((aligned(4))) = { 0 };   //串口1接收缓存
 static char USART1TX_Buffer[USART1_TX_SIZE] __attribute__((aligned(4))) = { 0 };   //串口1发送缓存
@@ -128,21 +128,6 @@ void DMA0_Channel6_IRQHandler(void)
     }
 }
 
-/// @brief 串口DMA发送
-/// @param data 数据指针
-/// @param dataSize 数据大小
-static void UsartDmaSend(uint8_t* data, uint8_t dataSize)
-{
-    while(dma_transfer_number_get(DMA0, DMA_CH6) != 0);    // 等待DMA通道6传输完成
-
-    dma_channel_disable(DMA0, DMA_CH6);
-
-    dma_memory_address_config(DMA0, DMA_CH6, (uint32_t)data);
-    dma_transfer_number_config(DMA0, DMA_CH6, dataSize);
-
-    dma_channel_enable(DMA0, DMA_CH6);
-}
-
 /// @brief 串口发送环形缓冲区数据
 void UsartFlushBuffer(void)
 {
@@ -164,7 +149,7 @@ void UsartFlushBuffer(void)
 typedef union __FloatLongType
 {
     float fdata;
-    uint32_t ldata;
+    uint8_t data[4];
 }FloatLongType;
 
 /// @brief 打印调试信息函数(配合VOFA+使用)
@@ -173,27 +158,19 @@ typedef union __FloatLongType
 void JustFloatShow(int Num, ...)	// Justfloat 数据协议
 {
     va_list args;
-    va_start(args, Num);
-    static uint8_t data[256];
-    static FloatLongType fl;
-    static uint8_t t = 0;
+    FloatLongType fl;
 
+    va_start(args, Num);
     for(uint8_t i = 0; i < Num; i++)	// 发送数据
     {
-        t = i * 4;
         fl.fdata = va_arg(args, double);
-        data[t] = (uint8_t)fl.ldata;
-        data[t + 1] = (uint8_t)(fl.ldata >> 8);
-        data[t + 2] = (uint8_t)(fl.ldata >> 16);
-        data[t + 3] = (uint8_t)(fl.ldata >> 24);
+        lwrb_write(&Usart1TxRingBuffer, &fl.data, sizeof(fl.data));
     }
     va_end(args);
     //发送帧尾
-    t = Num * 4;
-    data[t] = 0x00;
-    data[t + 1] = 0x00;
-    data[t + 2] = 0x80;
-    data[t + 3] = 0x7f;
-
-    UsartDmaSend(data, (Num + 1) * 4);    // dma发送数据
+    fl.data[0] = 0x00;
+    fl.data[1] = 0x00;
+    fl.data[2] = 0x80;
+    fl.data[3] = 0x7f;
+    lwrb_write(&Usart1TxRingBuffer, &fl.data, sizeof(fl.data));
 }

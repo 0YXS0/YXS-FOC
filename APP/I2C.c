@@ -1,7 +1,7 @@
 #include "gd32f30x.h"
 #include "I2C.h"
 #include <stdio.h>
-#include "Delay.h"
+#include "Time.h"
 
 #define TimeOutWaiting(GetFlagFunc,errNum,flag) \
     do { \

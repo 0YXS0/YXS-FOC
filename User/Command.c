@@ -4,7 +4,7 @@
 #include "string.h"
 #include "main.h"
 #include "Printf.h"
-#include "Delay.h"
+#include "Time.h"
 #include "motor.h"
 #include "Encoder.h"
 #include "CAN.h"
@@ -544,7 +544,15 @@ static int32_t CmdGetVar(int32_t argc, char** argv)
         switch(varInfo.type)
         {
         case VarType_Uint8:
-            Log_Printf("变量<%s>的值为: %u\n", varName, *(uint8_t*)(varInfo.addr));
+            if(varInfo.GetStrFunc != NULL)
+            {
+                const char* descStr = varInfo.GetStrFunc(*(uint8_t*)(varInfo.addr));
+                Log_Printf("变量<%s>的值为: %s(%u)\n", varName, descStr, *(uint8_t*)(varInfo.addr));
+            }
+            else
+            {
+                Log_Printf("变量<%s>的值为: %u\n", varName, *(uint8_t*)(varInfo.addr));
+            }
             break;
         case VarType_Int8:
             Log_Printf("变量<%s>的值为: %d\n", varName, *(int8_t*)(varInfo.addr));
@@ -556,29 +564,13 @@ static int32_t CmdGetVar(int32_t argc, char** argv)
             Log_Printf("变量<%s>的值为: %d\n", varName, *(int16_t*)(varInfo.addr));
             break;
         case VarType_Uint32:
-            if(varInfo.GetStrFunc != NULL)
-            {
-                const char* descStr = varInfo.GetStrFunc(*(uint32_t*)(varInfo.addr));
-                Log_Printf("变量<%s>的值为: %s(%u)\n", varName, descStr, *(uint32_t*)(varInfo.addr));
-            }
-            else
-            {
-                Log_Printf("变量<%s>的值为: %u\n", varName, *(uint32_t*)(varInfo.addr));
-            }
+            Log_Printf("变量<%s>的值为: %u\n", varName, *(uint32_t*)(varInfo.addr));
             break;
         case VarType_Int32:
-            if(varInfo.GetStrFunc != NULL)
-            {
-                const char* descStr = varInfo.GetStrFunc(*(int32_t*)(varInfo.addr));
-                Log_Printf("变量<%s>的值为: %s(%d)\n", varName, descStr, *(int32_t*)(varInfo.addr));
-            }
-            else
-            {
-                Log_Printf("变量<%s>的值为: %d\n", varName, *(int32_t*)(varInfo.addr));
-            }
+            Log_Printf("变量<%s>的值为: %d\n", varName, *(int32_t*)(varInfo.addr));
             break;
         case VarType_Float:
-            Log_Printf("变量<%s>的值为: %.3f\n", varName, *(float*)(varInfo.addr));
+            Log_Printf("变量<%s>的值为: %.6f\n", varName, *(float*)(varInfo.addr));
             break;
         case VarType_String:
             Log_Printf("变量<%s>的值为: %s\n", varName, (char*)(varInfo.addr));
@@ -870,8 +862,8 @@ const lwshell_cmd_t CmdTable[ ] = {
     { CmdGetVar, "getVar", "获取变量值,格式: getVar 变量名1 [变量名2 ...]" },
     { CmdSetVar, "setVar", "设置变量值,格式: setVar 变量名1 变量值1 [变量名2 变量值2 ...]" },
     { CmdGetInfo, "getInfo", "打印电机配置信息" },
-    { CmdListVars, "listVars", "列出所有变量信息,格式: listVars [all] [变量1 变量2 ...]" },
-    { CmdListCmds, "listCmds", "列出所有命令" },
+    { CmdListVars, "listVar", "列出所有变量信息,格式: listVars [all] [变量1 变量2 ...]" },
+    { CmdListCmds, "listCmd", "列出所有命令" },
     { CmdCalRes, "calRes", "检测电机电阻" },
     { CmdCalInd, "calInd", "检测电机电感" },
     { CmdCalEnc, "calEnc", "编码器校准" },

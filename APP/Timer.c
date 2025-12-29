@@ -33,7 +33,7 @@ void TimerConfig(uint16_t prescaler, uint32_t period)
     timer_structure.clockdivision = TIMER_CKDIV_DIV1;   //时钟分频
     timer_structure.counterdirection = TIMER_COUNTER_UP;    //向上计数
     timer_structure.prescaler = prescaler - 1;  //预分频
-    timer_structure.period = period - 1;    //周期
+    timer_structure.period = period;    //周期
     timer_structure.repetitioncounter = 0;  //重复计数器
     timer_init(TIMER0, &timer_structure);
 

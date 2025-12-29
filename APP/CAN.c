@@ -52,15 +52,14 @@ void CanConfig(uint8_t nodeID)
 /// @return 成功返回0，失败返回<0
 int8_t CanSend(uint32_t can_periph, can_trasnmit_message_struct* m)
 {
-    uint8_t mailbox_number = CAN_MAILBOX0;
+    static uint8_t mailbox_number = CAN_MAILBOX0;
     uint16_t TimeOUT = 0x0FFF;
-    mailbox_number = can_message_transmit(can_periph, m); // 发送CAN数据帧
-    while(can_transmit_states(can_periph, mailbox_number) == CAN_TRANSMIT_PENDING) // 等待发送完成
+    if(can_transmit_states(can_periph, mailbox_number) != CAN_TRANSMIT_PENDING) // 等待发送完成
     {
-        TimeOUT--;
-        if(TimeOUT == 0) return -1;  // 发送超时
+        mailbox_number = can_message_transmit(can_periph, m); // 发送CAN数据帧
+        return 0; // 返回发送成功
     }
-    return can_transmit_states(can_periph, mailbox_number) == CAN_TRANSMIT_OK ? 0 : -2; // 返回发送状态
+    return -1; // 返回发送失败
 }
 
 /// @brief CAN0中断服务函数

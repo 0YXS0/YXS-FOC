@@ -3,8 +3,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "gd32f30x.h"
-#include "systick.h"
-#include "Delay.h"
+#include "Time.h"
 #include "SPI.h"
 #include "Encoder.h"
 #include "ADC.h"
@@ -89,10 +88,11 @@ void MotorInfoUpdate(void)
 
 int main(void)
 {
-    uint32_t temp = 0;
+    static int32_t temp = 0;
+    static int32_t loopTimeMax[10] = { 0 };   // 主循环最长耗时(单位:us)
     static lwpkt_t lwpkt;       // lwpkt结构体
     nvic_priority_group_set(NVIC_PRIGROUP_PRE2_SUB2);   // 设置中断分组
-    SystickConfig( );
+    TimeInit(1);    // 系统时间初始化
     SPI_Config( );  // SPI0配置
     AS5047PInit( ); // AS5047P初始化
     AdcConfig( );   // ADC0配置，对U、V、W相电流和电源电压进行采样
@@ -111,26 +111,27 @@ int main(void)
     motor.LimitCurrent = motor.MaxCurrent;	// 电流限制
     motor.AxisLimitSpeed = motor.MaxSpeed / motor.ReductionRatio;	// 速度限制
     motor.LimitSpeed = motor.MaxSpeed;	// 速度限制
-    if(GetEncoderRawCount(&temp) < 0)	// 编码器读取错误
-    {
-        motor.ErrorInfo = Error_EncoderReadError;
-        Log_Error(LogIndex_Error_EncoderRead);
-    }
-    else
-        nvic_irq_enable(ADC0_1_IRQn, 0, 1); // 使能ADC0_1中断
+    nvic_irq_enable(ADC0_1_IRQn, 0, 1); // 使能ADC0_1中断
 
     Log_Info(LogIndex_Start);
     Log_Printf("System Start...\n");
     Log_Printf("MotorID:%d\n", motor.MotorID);
     while(1)
     {
+        uint64_t timeStart = GetNowTime_us( );   // 获取当前系统时间(单位:us)
+
         if(InterruptCount % (FOC_CONTROL_FREQ / 100) == 0)	// 获取电源电压(频率:100Hz)
             GetPowerVoltageAndTemp(&motor.Udc, &motor.Temp);
         CheckMotorInfoVality(&motor);	// 检测电机信息有效性并更新PID参数
 
+        uint64_t timeEnd = GetNowTime_us( );     // 获取当前系统时间(单位:us)
+        loopTimeMax[0] = MAX(loopTimeMax[0], (int32_t)(timeEnd - timeStart));
+
         if(HeartbeatFlag == 1 && HeartbeatCycle > 0)	// 心跳是否开启且周期 > 0
             if(InterruptCount % (uint32_t)(HeartbeatCycle / FOC_CONTROL_PERIOD / 1000) == 0)
                 canSendHeartbeatFrame( );	// 发送心跳帧
+
+        loopTimeMax[1] = MAX(loopTimeMax[1], (int32_t)(GetNowTime_us( ) - timeStart));
 
         if(PrintfConfigInfoFlag == 1)
         {/// 打印配置信息
@@ -145,12 +146,17 @@ int main(void)
                 motor.AxisAccAngle, motor.Temp);
         }
 
+        loopTimeMax[2] = MAX(loopTimeMax[2], (int32_t)(GetNowTime_us( ) - timeStart));
+
         TaskScheduler( );   //任务调度
+
+        loopTimeMax[3] = MAX(loopTimeMax[3], (int32_t)(GetNowTime_us( ) - timeStart));
+
         /// @brief 处理串口接收的数据
         uint8_t data = 0;
         while(lwrb_read(&Usart1RxRingBuffer, &data, 1) == 1)
         {
-            uint32_t time = GetNowTime( ) / 1000;   // 获取当前系统时间(ms)
+            uint32_t time = GetNowTime_us( ) / 1000;   // 获取当前系统时间(ms)
             if((time - lwpkt.last_rx_time) >= LWPKT_CFG_PROCESS_INPROG_TIMEOUT)
             {
                 lwpkt_reset(&lwpkt);
@@ -167,7 +173,25 @@ int main(void)
                 lwshell_input_ex_2(NULL, data); // 传递一个字节数据到lwshell
             }
         }
+        loopTimeMax[4] = MAX(loopTimeMax[4], (int32_t)(GetNowTime_us( ) - timeStart));
+
         UsartFlushBuffer( );    // 发送串口环形缓冲区数据
+
+        loopTimeMax[5] = MAX(loopTimeMax[5], (int32_t)(GetNowTime_us( ) - timeStart));
+
+        if(InterruptCount % FOC_CONTROL_FREQ == 0)
+        {/// 每秒打印一次主循环最长耗时
+            Log_Printf("主循环最长耗时(us): %d, 当前时间(us): %d, 各部分耗时(us): %d, %d, %d, %d, %d, %d\n",
+                loopTimeMax[5],
+                (uint32_t)GetNowTime_us( ),
+                loopTimeMax[0],
+                loopTimeMax[1] - loopTimeMax[0],
+                loopTimeMax[2] - loopTimeMax[1],
+                loopTimeMax[3] - loopTimeMax[2],
+                loopTimeMax[4] - loopTimeMax[3],
+                loopTimeMax[5] - loopTimeMax[4]);
+            memset(loopTimeMax, 0, sizeof(loopTimeMax));
+        }
     }
 }
 
@@ -429,7 +453,7 @@ static inline void EnterMotorMode(void)
 
 void ADC0_1_IRQHandler(void)
 {//ADC0中断服务函数
-    static float current = 0, speed = 0;	// 临时变量
+    static float current = 0, speed = 0;    // 临时变量
     static int8_t ret = 0;	// 返回值
 
     if(adc_interrupt_flag_get(ADC1, ADC_INT_FLAG_EOIC) == RESET)
@@ -443,7 +467,7 @@ void ADC0_1_IRQHandler(void)
     }
     adc_interrupt_flag_clear(ADC1, ADC_INT_FLAG_EOIC);	// 清除ADC中断标志
 
-    if(InterruptCount++ > FOC_CONTROL_FREQ) InterruptCount = 0;	// 中断计数
+    if(++InterruptCount >= (FOC_CONTROL_FREQ * 3600)) InterruptCount = 0;   // 中断计数
     GetMotorCurrent(&motor);	// 获取电机U、V、W相电流
     if(motor.ErrorInfo != Error_EncoderReadError)
     {
