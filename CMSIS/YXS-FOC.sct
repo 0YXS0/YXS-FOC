@@ -7,7 +7,7 @@ LR_IROM1 0x08000000 0x00040000 {
         *.o (RESET, +First) 
         *(InRoot$$Sections) 
         .ANY (+RO) 
-		.ANY (+XO) 
+	.ANY (+XO) 
 	}
 
 	ER_LOG 0x0803A000 0x00001000 {  ;日志区

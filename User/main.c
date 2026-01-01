@@ -29,10 +29,7 @@
 
 volatile SystemConfigInfo const* const SystemInfo = (const SystemConfigInfo*)(SYSTEM_CONFIG_INFO_ADDR);	// 系统配置信息存储地址
 static volatile uint32_t InterruptCount = 0;    // 中断计数
-volatile uint8_t PrintfConfigInfoFlag = 0;  // 打印配置信息标志位
 volatile uint8_t PrintfDebugInfoFlag = 0;   // 打印调试信息标志位
-volatile uint8_t HeartbeatFlag = 1; // 心跳是否开启标志
-volatile uint8_t HeartbeatCycle = 10;   // 心跳周期(单位:ms)
 
 MotorInfo motor = {
     .CurMode = MM_NULL,
@@ -49,6 +46,8 @@ MotorInfo motor = {
     .TargetCurrent = 0.0F,
     .TargetSpeed = 0.0F,
     .TargetAngle = 0.0F,
+    .HeartbeatFlag = 1,
+    .HeartbeatCycle = 10,
     .PIDInfoSpeed.Kp = 0.2F,
     .PIDInfoSpeed.Ki = 0.00025F,
     .PIDInfoPosition.Kp = 5.0F,
@@ -81,8 +80,8 @@ void MotorInfoUpdate(void)
     motor.PIDInfoPosition.Ki = SystemInfo->PositionKi;	// 位置环I参数
     motor.IsOpenAntiCoggingFlag = SystemInfo->IsOpenAntiCoggingFlag;	// 是否开启抗齿槽力矩
     motor.AnticoggingCalibratedFlag = SystemInfo->AnticoggingCalibratedFlag;	// 抗齿槽力矩校准标志
-    HeartbeatFlag = SystemInfo->HeartbeatFlag;	// 心跳是否开启标志
-    HeartbeatCycle = SystemInfo->HeartbeatCycle;	// 心跳周期(单位:ms)
+    motor.HeartbeatFlag = SystemInfo->HeartbeatFlag;	// 心跳是否开启标志
+    motor.HeartbeatCycle = SystemInfo->HeartbeatCycle;	// 心跳周期(单位:ms)
     memcpy(motor.AnticogongTorqueTable, (float*)(ANTICOGING_TABLE_ADDR), ANTICOGING_TABLE_NUM * sizeof(float));	// 读取抗齿槽力矩表
 }
 
@@ -127,17 +126,11 @@ int main(void)
         uint64_t timeEnd = GetNowTime_us( );     // 获取当前系统时间(单位:us)
         loopTimeMax[0] = MAX(loopTimeMax[0], (int32_t)(timeEnd - timeStart));
 
-        if(HeartbeatFlag == 1 && HeartbeatCycle > 0)	// 心跳是否开启且周期 > 0
-            if(InterruptCount % (uint32_t)(HeartbeatCycle / FOC_CONTROL_PERIOD / 1000) == 0)
+        if(motor.HeartbeatFlag == 1 	// 心跳是否开启且周期 > 0
+            && InterruptCount % (motor.HeartbeatCycle * FOC_CONTROL_FREQ / 1000) == 0)
                 canSendHeartbeatFrame( );	// 发送心跳帧
 
         loopTimeMax[1] = MAX(loopTimeMax[1], (int32_t)(GetNowTime_us( ) - timeStart));
-
-        if(PrintfConfigInfoFlag == 1)
-        {/// 打印配置信息
-            // PrintfConfigInfo( );
-            PrintfConfigInfoFlag = 0;
-        }
 
         if(PrintfDebugInfoFlag == 1)
         {/// 打印调试信息
@@ -367,7 +360,7 @@ static void QuitMotorMode(void)
 }
 
 /// @brief 进入下一电机模式
-static inline void EnterMotorMode(void)
+static void EnterMotorMode(void)
 {
     if(motor.CurMode != MM_Error && motor.ErrorInfo != Error_Null)	// 有错误信息但不处于错误模式,则将当前模式改为错误模式
         motor.CurMode = MM_Error;

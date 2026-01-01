@@ -52,6 +52,8 @@ typedef struct __MotorInfo
     float AxisTargetAngle;   // 减速器输出轴目标角度
     uint8_t IsOpenAntiCoggingFlag;  // 是否开启抗齿槽力矩
     uint8_t AnticoggingCalibratedFlag;    // 抗齿槽力矩校准标志(0:已校准,!0:未校准)
+    uint8_t HeartbeatFlag;  // 心跳是否开启标志
+    uint8_t HeartbeatCycle; // 心跳周期(单位:ms)
     float AnticogongTorqueTable[ANTICOGING_TABLE_NUM]; // 抗齿槽力矩表
     WarningType WarningInfo;    // 警告信息
     ErrorType ErrorInfo;    // 错误信息

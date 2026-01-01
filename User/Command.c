@@ -17,10 +17,7 @@
 
 extern MotorInfo motor;     // 电机信息
 extern EncoderInfo Encoder; // 编码器信息
-extern uint8_t PrintfConfigInfoFlag;    // 打印配置信息标志位
 extern uint8_t PrintfDebugInfoFlag;     // 打印调试信息标志位
-extern uint8_t HeartbeatFlag;  // 心跳是否开启标志
-extern uint8_t HeartbeatCycle; // 心跳周期
 
 typedef enum _VarType_t
 {
@@ -65,10 +62,12 @@ typedef struct __VarInfo_t
     char*: VarType_String       \
 )
 #define GET_VARADDR_OFFSET(type, member)  ((void*)&(((type*)0)->member)) // 获取结构体成员地址偏移
-#define VARINFO_REGISTER(type, member, permission, desc) \
-    { #member, sizeof(#member) - 1, 1, GET_VARADDR_OFFSET(type, member), GET_VAR_TYPE(((type*)0)->member), permission, desc, NULL }
+#define VARINFO_REGISTER(type, member, permission, desc)    \
+    { #member, (sizeof(#member) - 1), 1, GET_VARADDR_OFFSET(type, member), GET_VAR_TYPE(((type*)0)->member), permission, desc, NULL }
+#define VARINFO_REGISTER_G(var, permission, desc)  \
+    { #var, (sizeof(#var) - 1), 0, (&var), GET_VAR_TYPE(var), permission, desc, NULL }
 #define VARINFO_REGISTER_EX(type, member, permission, desc, getStrFunc) \
-    { #member, sizeof(#member) - 1, 1, GET_VARADDR_OFFSET(type, member), GET_VAR_TYPE(((type*)0)->member), permission, desc, (GetStrFunc_t)getStrFunc }
+    { #member, (sizeof(#member) - 1), 1, GET_VARADDR_OFFSET(type, member), GET_VAR_TYPE(((type*)0)->member), permission, desc, (GetStrFunc_t)getStrFunc }
 
 static const char* GetMotorModeStr(MotorMode mode);
 static const char* GetWarningStr(WarningType type);
@@ -104,25 +103,40 @@ static const VarInfo_t VarInfoTable[ ] = {
     [26] = VARINFO_REGISTER(MotorInfo, AxisTargetAngle, ReadWrite, "减速器输出轴目标角度"),
     [27] = VARINFO_REGISTER(MotorInfo, IsOpenAntiCoggingFlag, ReadWrite, "是否开启抗齿槽力矩"),
     [28] = VARINFO_REGISTER(MotorInfo, AnticoggingCalibratedFlag, ReadOnly, "抗齿槽力矩已校准标志"),
-    [29] = VARINFO_REGISTER_EX(MotorInfo, WarningInfo, ReadOnly, "警告信息", GetWarningStr),
-    [30] = VARINFO_REGISTER_EX(MotorInfo, ErrorInfo, ReadOnly, "错误信息", GetErrorStr),
-    [31] = VARINFO_REGISTER(MotorInfo, Ia, ReadOnly, "U相电流"),
-    [32] = VARINFO_REGISTER(MotorInfo, Ib, ReadOnly, "V相电流"),
-    [33] = VARINFO_REGISTER(MotorInfo, Ic, ReadOnly, "W相电流"),
-    [34] = VARINFO_REGISTER(MotorInfo, Ialpha, ReadOnly, "alpha轴电流"),
-    [35] = VARINFO_REGISTER(MotorInfo, Ibeta, ReadOnly, "beta轴电流"),
-    [36] = VARINFO_REGISTER(MotorInfo, Id, ReadOnly, "d轴电流"),
-    [37] = VARINFO_REGISTER(MotorInfo, Iq, ReadOnly, "q轴电流"),
-    [38] = VARINFO_REGISTER(MotorInfo, Ualpha, ReadOnly, "alpha轴电压"),
-    [39] = VARINFO_REGISTER(MotorInfo, Ubeta, ReadOnly, "beta轴电压"),
-    [40] = VARINFO_REGISTER(MotorInfo, Uq, ReadOnly, "q轴电压"),
-    [41] = VARINFO_REGISTER(MotorInfo, Ud, ReadOnly, "d轴电压"),
-    [42] = VARINFO_REGISTER(MotorInfo, Ua, ReadOnly, "U相电压"),
-    [43] = VARINFO_REGISTER(MotorInfo, Ub, ReadOnly, "V相电压"),
-    [44] = VARINFO_REGISTER(MotorInfo, Uc, ReadOnly, "W相电压"),
-    [45] = VARINFO_REGISTER(MotorInfo, PulseA, ReadOnly, "U相PWM占空比"),
-    [46] = VARINFO_REGISTER(MotorInfo, PulseB, ReadOnly, "V相PWM占空比"),
-    [47] = VARINFO_REGISTER(MotorInfo, PulseC, ReadOnly, "W相PWM占空比"),
+    [29] = VARINFO_REGISTER(MotorInfo, HeartbeatFlag, ReadWrite, "心跳是否开启标志"),
+    [30] = VARINFO_REGISTER(MotorInfo, HeartbeatCycle, ReadWrite, "心跳周期(单位:ms)"),
+    [31] = VARINFO_REGISTER_EX(MotorInfo, WarningInfo, ReadOnly, "警告信息", GetWarningStr),
+    [32] = VARINFO_REGISTER_EX(MotorInfo, ErrorInfo, ReadOnly, "错误信息", GetErrorStr),
+    [33] = VARINFO_REGISTER(MotorInfo, Ia, ReadOnly, "U相电流"),
+    [34] = VARINFO_REGISTER(MotorInfo, Ib, ReadOnly, "V相电流"),
+    [35] = VARINFO_REGISTER(MotorInfo, Ic, ReadOnly, "W相电流"),
+    [36] = VARINFO_REGISTER(MotorInfo, Ialpha, ReadOnly, "alpha轴电流"),
+    [37] = VARINFO_REGISTER(MotorInfo, Ibeta, ReadOnly, "beta轴电流"),
+    [38] = VARINFO_REGISTER(MotorInfo, Id, ReadOnly, "d轴电流"),
+    [39] = VARINFO_REGISTER(MotorInfo, Iq, ReadOnly, "q轴电流"),
+    [40] = VARINFO_REGISTER(MotorInfo, Ualpha, ReadOnly, "alpha轴电压"),
+    [41] = VARINFO_REGISTER(MotorInfo, Ubeta, ReadOnly, "beta轴电压"),
+    [42] = VARINFO_REGISTER(MotorInfo, Uq, ReadOnly, "q轴电压"),
+    [43] = VARINFO_REGISTER(MotorInfo, Ud, ReadOnly, "d轴电压"),
+    [44] = VARINFO_REGISTER(MotorInfo, Ua, ReadOnly, "U相电压"),
+    [45] = VARINFO_REGISTER(MotorInfo, Ub, ReadOnly, "V相电压"),
+    [46] = VARINFO_REGISTER(MotorInfo, Uc, ReadOnly, "W相电压"),
+    [47] = VARINFO_REGISTER(MotorInfo, PulseA, ReadOnly, "U相PWM占空比"),
+    [48] = VARINFO_REGISTER(MotorInfo, PulseB, ReadOnly, "V相PWM占空比"),
+    [49] = VARINFO_REGISTER(MotorInfo, PulseC, ReadOnly, "W相PWM占空比"),
+    [50] = VARINFO_REGISTER(MotorInfo, PIDInfoIQ.Kp, ReadWrite, "q轴电流环Kp"),
+    [51] = VARINFO_REGISTER(MotorInfo, PIDInfoIQ.Ki, ReadWrite, "q轴电流环Ki"),
+    [52] = VARINFO_REGISTER(MotorInfo, PIDInfoIQ.Kd, ReadWrite, "q轴电流环Kd"),
+    [53] = VARINFO_REGISTER(MotorInfo, PIDInfoID.Kp, ReadWrite, "d轴电流环Kp"),
+    [54] = VARINFO_REGISTER(MotorInfo, PIDInfoID.Ki, ReadWrite, "d轴电流环Ki"),
+    [55] = VARINFO_REGISTER(MotorInfo, PIDInfoID.Kd, ReadWrite, "d轴电流环Kd"),
+    [56] = VARINFO_REGISTER(MotorInfo, PIDInfoSpeed.Kp, ReadWrite, "速度环Kp"),
+    [57] = VARINFO_REGISTER(MotorInfo, PIDInfoSpeed.Ki, ReadWrite, "速度环Ki"),
+    [58] = VARINFO_REGISTER(MotorInfo, PIDInfoSpeed.Kd, ReadWrite, "速度环Kd"),
+    [59] = VARINFO_REGISTER(MotorInfo, PIDInfoPosition.Kp, ReadWrite, "角度环Kp"),
+    [60] = VARINFO_REGISTER(MotorInfo, PIDInfoPosition.Ki, ReadWrite, "角度环Ki"),
+    [61] = VARINFO_REGISTER(MotorInfo, PIDInfoPosition.Kd, ReadWrite, "角度环Kd"),
+    [62] = VARINFO_REGISTER_G(PrintfDebugInfoFlag, ReadWrite, "打印调试信息标志位(0:关闭 1:开启)"),
 };
 
 /// @brief 通过名称获取变量信息
@@ -294,7 +308,7 @@ static void canReturnDataConcatenation(can_receive_message_struct* msg)
             break;
         case DataIndex_HeartbeatCycle:
             if(count > 7) goto end;
-            m.tx_data[count++] = HeartbeatCycle;
+            // m.tx_data[count++] = HeartbeatCycle;
             break;
         default:
             goto end;
@@ -334,8 +348,8 @@ void CanCommandAnalyze(can_receive_message_struct* msg)
         // CmdUpdateSystemConfig(0, NULL);
         break;
     case CanCommand_setHeartbeat:   // 设置心跳周期
-        HeartbeatFlag = msg->rx_data[0];
-        HeartbeatCycle = msg->rx_data[1];
+        // HeartbeatFlag = msg->rx_data[0];
+        // HeartbeatCycle = msg->rx_data[1];
         break;
     case CanCommand_setAntiCogging: // 开启抗齿槽力矩补偿
         motor.IsOpenAntiCoggingFlag = msg->rx_data[0];
@@ -504,8 +518,8 @@ static int32_t CmdUpdateSystemConfig(int32_t argc, char** argv)
         .PositionKi = motor.PIDInfoPosition.Ki,
         .AnticoggingCalibratedFlag = motor.AnticoggingCalibratedFlag,
         .IsOpenAntiCoggingFlag = motor.IsOpenAntiCoggingFlag,
-        .HeartbeatFlag = HeartbeatFlag,
-        .HeartbeatCycle = HeartbeatCycle,
+        .HeartbeatFlag = motor.HeartbeatFlag,
+        .HeartbeatCycle = motor.HeartbeatCycle,
     };
 
     /// 写基本信息到Flash
@@ -763,15 +777,15 @@ static int32_t CmdGetInfo(int32_t argc, char** argv)
     Log_Printf("  SpeedKi: %.6f\n", motor.PIDInfoSpeed.Ki);
     Log_Printf("  PositionKp: %.6f\n", motor.PIDInfoPosition.Kp);
     Log_Printf("  PositionKi: %.6f\n", motor.PIDInfoPosition.Ki);
-    Log_Printf("  HeartbeatFlag: %s\n", HeartbeatFlag == 1 ? "YES" : (HeartbeatFlag == 0 ? "NO" : "ERROR"));
-    Log_Printf("  HeartbeatCycle: %d\n", HeartbeatCycle);
+    Log_Printf("  HeartbeatFlag: %s\n", motor.HeartbeatFlag == 1 ? "YES" : (motor.HeartbeatFlag == 0 ? "NO" : "ERROR"));
+    Log_Printf("  HeartbeatCycle: %d\n", motor.HeartbeatCycle);
     Log_Printf("  WarningInfo: %s\n", GetWarningStr(motor.WarningInfo));
     Log_Printf("  ErrorInfo: %s\n", GetErrorStr(motor.ErrorInfo));
     return CMD_SUCCESS;
 }
 
 /// @brief 列出所有变量信息
-static int32_t CmdListVars(int32_t argc, char** argv)
+static int32_t CmdListVar(int32_t argc, char** argv)
 {
     if(argc <= 1)
     {
@@ -815,7 +829,7 @@ static int32_t CmdListVars(int32_t argc, char** argv)
 }
 
 /// @brief 列出所有命令
-static int32_t CmdListCmds(int32_t argc, char** argv)
+static int32_t CmdListCmd(int32_t argc, char** argv)
 {
     if(argc <= 1)
     {
@@ -862,8 +876,8 @@ const lwshell_cmd_t CmdTable[ ] = {
     { CmdGetVar, "getVar", "获取变量值,格式: getVar 变量名1 [变量名2 ...]" },
     { CmdSetVar, "setVar", "设置变量值,格式: setVar 变量名1 变量值1 [变量名2 变量值2 ...]" },
     { CmdGetInfo, "getInfo", "打印电机配置信息" },
-    { CmdListVars, "listVar", "列出所有变量信息,格式: listVars [all] [变量1 变量2 ...]" },
-    { CmdListCmds, "listCmd", "列出所有命令" },
+    { CmdListVar, "listVar", "列出所有变量信息,格式: listVars [all] [变量1 变量2 ...]" },
+    { CmdListCmd, "listCmd", "列出所有命令" },
     { CmdCalRes, "calRes", "检测电机电阻" },
     { CmdCalInd, "calInd", "检测电机电感" },
     { CmdCalEnc, "calEnc", "编码器校准" },

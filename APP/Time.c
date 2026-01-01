@@ -35,7 +35,13 @@ uint64_t GetNowTime_us(void)
 /// @brief 获取当前系统时间(单位:毫秒)
 uint64_t GetNowTime_ms(void)
 {
-    return GetNowTime_us( ) / 1000;
+    uint64_t time = 0;
+    do
+    {
+        InterruptFlag = 0;
+        time = TimePeriodCount - ((SysTick->VAL) / _1us_Clocks);
+    } while(InterruptFlag == 1);
+    return time / 1000;
 }
 
 /// @brief 微秒级延时

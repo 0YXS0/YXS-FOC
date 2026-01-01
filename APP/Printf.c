@@ -263,11 +263,11 @@ int vsprintf(char* buf, const char* fmt, va_list args)
 
         // 如果宽度域中是数值则直接取其为宽度值
         if(is_digit(*fmt))
-            field_width = skip_atoi(&fmt);
-
-        // 如果宽度域中是字符 '*'，表示下一个参数指定宽度
-        else if(*fmt == '*')
         {
+            field_width = skip_atoi(&fmt);
+        }
+        else if(*fmt == '*')
+        {// 如果宽度域中是字符 '*'，表示下一个参数指定宽度
             ++fmt;
             // 因此调用 va_arg 取宽度值
             field_width = va_arg(args, int);
@@ -290,11 +290,11 @@ int vsprintf(char* buf, const char* fmt, va_list args)
             ++fmt;
             // 如果精度域中是数值则直接取其为精度值
             if(is_digit(*fmt))
-                precision = skip_atoi(&fmt);
-
-            // 如果精度域中是字符'*'，表示下一个参数指定精度
-            else if(*fmt == '*')
             {
+                precision = skip_atoi(&fmt);
+            }
+            else if(*fmt == '*')
+            {// 如果精度域中是字符'*'，表示下一个参数指定精度
                 // 因此调用 va_arg 取精度值
                 precision = va_arg(args, int);
             }
@@ -314,9 +314,7 @@ int vsprintf(char* buf, const char* fmt, va_list args)
         // 下面分析转换指示符
         switch(*fmt)
         {
-
-            // 如果转换指示符是'c'，则表示对应参数应是字符
-        case 'c':
+        case 'c':   // 如果转换指示符是'c'，则表示对应参数应是字符
             // 此时如果标志域表明不是左对齐，
             if(!(flags & LEFT))
                 // 则该字段前面放入 (宽度域值 - 1) 个空格字符，然后再放入参数字符
@@ -328,9 +326,7 @@ int vsprintf(char* buf, const char* fmt, va_list args)
             while(--field_width > 0)
                 *str++ = ' ';
             break;
-
-            // 如果转换指示符是 's'，则表示对应参数是字符串
-        case 's':
+        case 's':   // 如果转换指示符是 's'，则表示对应参数是字符串
             s = va_arg(args, char*);
             // 首先取参数字符串的长度
             len = strlen(s);
@@ -354,14 +350,13 @@ int vsprintf(char* buf, const char* fmt, va_list args)
                 *str++ = ' ';
             break;
 
-            // 如果格式转换符是'o'，表示需将对应的参数转换成八进制数的字符串
-        case 'o':
-            num = va_arg(args, unsigned long);
-            str = number(str, &num, 8, field_width, precision, flags);
-            break;
+            // case 'o':    // 如果格式转换符是'o'，表示需将对应的参数转换成八进制数的字符串
+            //     num = va_arg(args, unsigned long);
+            //     str = number(str, &num, 8, field_width, precision, flags);
+            //     break;
 
-            // 如果格式转换符是'p'，表示对应参数的一个指针类型
-        case 'p':
+
+        case 'p':   // 如果格式转换符是'p'，表示对应参数的一个指针类型
             // 此时若该参数没有设置宽度域，则默认宽度为 8，并且需要添零
             if(field_width == -1)
             {
@@ -395,46 +390,51 @@ int vsprintf(char* buf, const char* fmt, va_list args)
 
             // 若格式转换指示符是 'n'
             // 表示要把到目前为止转换输出的字符数保存到对应参数指针指定的位置中
-        case 'n':
-            // 首先利用 va_arg() 取得该参数指针
-            ip = va_arg(args, int*);
-            // 然后将已经转换好的字符数存入该指针所指的位置
-            *ip = (str - buf);
-            break;
+        // case 'n':
+        //     // 首先利用 va_arg() 取得该参数指针
+        //     ip = va_arg(args, int*);
+        //     // 然后将已经转换好的字符数存入该指针所指的位置
+        //     *ip = (str - buf);
+        //     break;
+
         case 'f':
             flags |= SIGN;
             flags |= FLOAT;
             float dnum = va_arg(args, double);
             str = number(str, (uint32_t*)&dnum, 10, field_width, precision, flags);
             break;
+
         case 'b': // binary
-            num = va_arg(args, unsigned long);
+            num = va_arg(args, uint32_t);
             str = number(str, &num, 2, field_width, precision, flags);
             break;
-        case 'm': // mac address
-            flags |= SMALL | ZEROPAD;
-            ptr = (uint8_t*)va_arg(args, char*);
-            for(size_t t = 0; t < 6; t++, ptr++)
-            {
-                int num = *ptr;
-                str = number(str, (uint32_t*)&num, 16, 2, precision, flags);
-                *str = ':';
-                str++;
-            }
-            str--;
-            break;
-        case 'r': // ip address
-            flags |= SMALL;
-            ptr = va_arg(args, uint8_t*);
-            for(size_t t = 0; t < 4; t++, ptr++)
-            {
-                int num = *ptr;
-                str = number(str, (uint32_t*)&num, 10, field_width, precision, flags);
-                *str = '.';
-                str++;
-            }
-            str--;
-            break;
+
+            // case 'm': // mac address
+            //     flags |= SMALL | ZEROPAD;
+            //     ptr = (uint8_t*)va_arg(args, char*);
+            //     for(size_t t = 0; t < 6; t++, ptr++)
+            //     {
+            //         int num = *ptr;
+            //         str = number(str, (uint32_t*)&num, 16, 2, precision, flags);
+            //         *str = ':';
+            //         str++;
+            //     }
+            //     str--;
+            //     break;
+
+            // case 'r': // ip address
+            //     flags |= SMALL;
+            //     ptr = va_arg(args, uint8_t*);
+            //     for(size_t t = 0; t < 4; t++, ptr++)
+            //     {
+            //         int num = *ptr;
+            //         str = number(str, (uint32_t*)&num, 10, field_width, precision, flags);
+            //         *str = '.';
+            //         str++;
+            //     }
+            //     str--;
+            //     break;
+
         default:
             // 若格式转换符不是 '%'，则表示格式字符串有错
             if(*fmt != '%')
@@ -475,7 +475,7 @@ int sprintf(char* buf, const char* fmt, ...)
 /// @param fmt 格式化字符串
 void TinyPrintf(const char* fmt, ...)
 {
-    static char buffer[256];
+    static char buffer[512];
     uint32_t len = 0;
     va_list args;
 
