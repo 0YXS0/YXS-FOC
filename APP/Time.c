@@ -2,7 +2,7 @@
 #include "gd32f30x.h"
 
 static volatile uint8_t InterruptFlag = 0; // 中断标志位
-static volatile uint64_t TimePeriodCount = 0;   // 时间周期计数
+static volatile uint64_t TotalTime_us = 0;   // 时间周期计数
 static uint32_t TimePeriod = 1000;  // 时间调度周期(单位:微秒)
 static uint32_t _1us_Clocks = 15;   // 1微秒所需的时钟数
 
@@ -16,7 +16,7 @@ void TimeInit(uint32_t timeFerq)
     SysTick->LOAD = ((SystemCoreClock / 8 / timeFerq) & SysTick_LOAD_RELOAD_Msk) - 1U; // 设置重装载寄存器
     SysTick->VAL = 0; // 清除计数器
     NVIC_SetPriority(SysTick_IRQn, (1UL << __NVIC_PRIO_BITS) - 1UL);
-    TimePeriodCount = (SysTick->LOAD / _1us_Clocks) + 1000000U; // 初始化计数器，防止刚启动时溢出
+    TotalTime_us = (SysTick->LOAD / _1us_Clocks) + 1000000U; // 初始化计数器，防止刚启动时溢出
     SysTick->CTRL = SysTick_CTRL_TICKINT_Msk | SysTick_CTRL_ENABLE_Msk;
 }
 
@@ -27,7 +27,7 @@ uint64_t GetNowTime_us(void)
     do
     {
         InterruptFlag = 0;
-        time = TimePeriodCount - ((SysTick->VAL) / _1us_Clocks);
+        time = TotalTime_us - ((SysTick->VAL) / _1us_Clocks);
     } while(InterruptFlag == 1);
     return time;
 }
@@ -39,7 +39,7 @@ uint64_t GetNowTime_ms(void)
     do
     {
         InterruptFlag = 0;
-        time = TimePeriodCount - ((SysTick->VAL) / _1us_Clocks);
+        time = TotalTime_us - ((SysTick->VAL) / _1us_Clocks);
     } while(InterruptFlag == 1);
     return time / 1000;
 }
@@ -68,6 +68,6 @@ void Delay_s(uint32_t xs)
 void SysTick_Handler(void)
 {
     InterruptFlag = 1;
-    TimePeriodCount += TimePeriod;   // 增加时间周期计数
+    TotalTime_us += TimePeriod;   // 增加时间周期计数
     SysTick->VAL = 0; // 清除计数器
 }
