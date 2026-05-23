@@ -1,193 +1,29 @@
 #include "Command.h"
-#include "stdlib.h"
-#include "stdarg.h"
 #include "string.h"
 #include "main.h"
-#include "Printf.h"
-#include "Time.h"
 #include "motor.h"
 #include "Encoder.h"
+#include "Flash.h"
+#include "Time.h"
+#include "USART.h"
 #include "CAN.h"
 #include "Log.h"
-#include "lwshell/lwshell.h"
-#include "Flash.h"
 
-#define CMD_SUCCESS     0
-#define CMD_FAIL        -1
+/*------------------外部引用------------------*/
+extern MotorInfo motor;
+extern EncoderInfo Encoder;
 
-extern MotorInfo motor;     // 电机信息
-extern EncoderInfo Encoder; // 编码器信息
-extern uint8_t PrintfDebugInfoFlag;     // 打印调试信息标志位
-
-typedef enum _VarType_t
-{
-    VarType_Uint8 = 0,
-    VarType_Int8,
-    VarType_Uint16,
-    VarType_Int16,
-    VarType_Uint32,
-    VarType_Int32,
-    VarType_Float,
-    VarType_String,
-    VarType_MotorMode,
-}VarType_t;
-
-typedef enum _VarPermission_t
-{
-    ReadOnly = 0,
-    ReadWrite,
-}VarPermission_t;
-
-typedef const char* (*GetStrFunc_t)(int32_t);
-typedef struct __VarInfo_t
-{
-    const char* name;   // 变量名称
-    uint8_t nameLen;    // 变量名称长度
-    uint8_t isMember;   // 是否为结构体成员变量
-    void* addr;         // 变量地址
-    VarType_t type;     // 变量类型
-    VarPermission_t permission;   // 变量权限
-    const char* desc;   // 变量描述
-    GetStrFunc_t GetStrFunc;    // 获取变量值描述字符串的函数指针
-}VarInfo_t;
-
-#define GET_VAR_TYPE(var)  _Generic((var),  \
-    uint8_t: VarType_Uint8,     \
-    int8_t: VarType_Int8,       \
-    uint16_t: VarType_Uint16,   \
-    int16_t: VarType_Int16,     \
-    uint32_t: VarType_Uint32,   \
-    int32_t: VarType_Int32,     \
-    float: VarType_Float,       \
-    char*: VarType_String       \
-)
-#define GET_VARADDR_OFFSET(type, member)  ((void*)&(((type*)0)->member)) // 获取结构体成员地址偏移
-#define VARINFO_REGISTER(type, member, permission, desc)    \
-    { #member, (sizeof(#member) - 1), 1, GET_VARADDR_OFFSET(type, member), GET_VAR_TYPE(((type*)0)->member), permission, desc, NULL }
-#define VARINFO_REGISTER_G(var, permission, desc)  \
-    { #var, (sizeof(#var) - 1), 0, (&var), GET_VAR_TYPE(var), permission, desc, NULL }
-#define VARINFO_REGISTER_EX(type, member, permission, desc, getStrFunc) \
-    { #member, (sizeof(#member) - 1), 1, GET_VARADDR_OFFSET(type, member), GET_VAR_TYPE(((type*)0)->member), permission, desc, (GetStrFunc_t)getStrFunc }
-
-static const char* GetMotorModeStr(MotorMode mode);
-static const char* GetWarningStr(WarningType type);
-static const char* GetErrorStr(ErrorType type);
-/// @brief 变量信息表
-static const VarInfo_t VarInfoTable[ ] = {
-    [0] = VARINFO_REGISTER(MotorInfo, MotorID, ReadWrite, "电机ID"),
-    [1] = VARINFO_REGISTER(MotorInfo, PolePairs, ReadOnly, "电机极对数"),
-    [2] = VARINFO_REGISTER(MotorInfo, Direction, ReadOnly, "电机转向"),
-    [3] = VARINFO_REGISTER(MotorInfo, ReductionRatio, ReadWrite, "减速器减速比(负数表示会反向)"),
-    [4] = VARINFO_REGISTER_EX(MotorInfo, CurMode, ReadOnly, "当前模式", GetMotorModeStr),
-    [5] = VARINFO_REGISTER_EX(MotorInfo, NextMode, ReadWrite, "下一个模式(0:空模式 1:检测电机电阻 2:检测电机电感 3:检测编码器 4:抗齿槽力矩校准 5:电流控制 6:速度控制 7:角度控制 8:开环VF控制 9:开环IF控制)", GetMotorModeStr),
-    [6] = VARINFO_REGISTER(MotorInfo, MAXPulse, ReadOnly, "PWM定时器最大计数值"),
-    [7] = VARINFO_REGISTER(MotorInfo, Resistance, ReadOnly, "电机电阻"),
-    [8] = VARINFO_REGISTER(MotorInfo, Inductance, ReadOnly, "电机电感"),
-    [9] = VARINFO_REGISTER(MotorInfo, MaxCurrent, ReadOnly, "最大电流"),
-    [10] = VARINFO_REGISTER(MotorInfo, MaxSpeed, ReadOnly, "最大速度"),
-    [11] = VARINFO_REGISTER(MotorInfo, Udc, ReadOnly, "母线电压"),
-    [12] = VARINFO_REGISTER(MotorInfo, Temp, ReadOnly, "温度"),
-    [13] = VARINFO_REGISTER(MotorInfo, Angle, ReadOnly, "电机电角度"),
-    [14] = VARINFO_REGISTER(MotorInfo, OpenLoopTargetAngle_VF, ReadWrite, "VF控制目标角度"),
-    [15] = VARINFO_REGISTER(MotorInfo, OpenLoopTargetAngle_IF, ReadWrite, "IF控制目标角度"),
-    [16] = VARINFO_REGISTER(MotorInfo, TargetCurrent, ReadWrite, "目标电流"),
-    [17] = VARINFO_REGISTER(MotorInfo, LimitCurrent, ReadWrite, "限制电流(用户设定的最大电流)"),
-    [18] = VARINFO_REGISTER(MotorInfo, TargetSpeed, ReadWrite, "目标速度"),
-    [19] = VARINFO_REGISTER(MotorInfo, AxisSpeed, ReadOnly, "减速器输出轴速度"),
-    [20] = VARINFO_REGISTER(MotorInfo, AxisTargetSpeed, ReadWrite, "减速器输出轴目标速度"),
-    [21] = VARINFO_REGISTER(MotorInfo, LimitSpeed, ReadWrite, "限制速度(用户设定的最大速度)"),
-    [22] = VARINFO_REGISTER(MotorInfo, AxisLimitSpeed, ReadWrite, "减速器输出轴限制速度"),
-    [23] = VARINFO_REGISTER(MotorInfo, TargetAngle, ReadWrite, "目标角度"),
-    [24] = VARINFO_REGISTER(MotorInfo, AxisAngle, ReadOnly, "减速器输出轴单圈绝对角度"),
-    [25] = VARINFO_REGISTER(MotorInfo, AxisAccAngle, ReadOnly, "减速器输出轴累积角度"),
-    [26] = VARINFO_REGISTER(MotorInfo, AxisTargetAngle, ReadWrite, "减速器输出轴目标角度"),
-    [27] = VARINFO_REGISTER(MotorInfo, IsOpenAntiCoggingFlag, ReadWrite, "是否开启抗齿槽力矩"),
-    [28] = VARINFO_REGISTER(MotorInfo, AnticoggingCalibratedFlag, ReadOnly, "抗齿槽力矩已校准标志"),
-    [29] = VARINFO_REGISTER(MotorInfo, HeartbeatFlag, ReadWrite, "心跳是否开启标志"),
-    [30] = VARINFO_REGISTER(MotorInfo, HeartbeatCycle, ReadWrite, "心跳周期(单位:ms)"),
-    [31] = VARINFO_REGISTER_EX(MotorInfo, WarningInfo, ReadOnly, "警告信息", GetWarningStr),
-    [32] = VARINFO_REGISTER_EX(MotorInfo, ErrorInfo, ReadOnly, "错误信息", GetErrorStr),
-    [33] = VARINFO_REGISTER(MotorInfo, Ia, ReadOnly, "U相电流"),
-    [34] = VARINFO_REGISTER(MotorInfo, Ib, ReadOnly, "V相电流"),
-    [35] = VARINFO_REGISTER(MotorInfo, Ic, ReadOnly, "W相电流"),
-    [36] = VARINFO_REGISTER(MotorInfo, Ialpha, ReadOnly, "alpha轴电流"),
-    [37] = VARINFO_REGISTER(MotorInfo, Ibeta, ReadOnly, "beta轴电流"),
-    [38] = VARINFO_REGISTER(MotorInfo, Id, ReadOnly, "d轴电流"),
-    [39] = VARINFO_REGISTER(MotorInfo, Iq, ReadOnly, "q轴电流"),
-    [40] = VARINFO_REGISTER(MotorInfo, Ualpha, ReadOnly, "alpha轴电压"),
-    [41] = VARINFO_REGISTER(MotorInfo, Ubeta, ReadOnly, "beta轴电压"),
-    [42] = VARINFO_REGISTER(MotorInfo, Uq, ReadOnly, "q轴电压"),
-    [43] = VARINFO_REGISTER(MotorInfo, Ud, ReadOnly, "d轴电压"),
-    [44] = VARINFO_REGISTER(MotorInfo, Ua, ReadOnly, "U相电压"),
-    [45] = VARINFO_REGISTER(MotorInfo, Ub, ReadOnly, "V相电压"),
-    [46] = VARINFO_REGISTER(MotorInfo, Uc, ReadOnly, "W相电压"),
-    [47] = VARINFO_REGISTER(MotorInfo, PulseA, ReadOnly, "U相PWM占空比"),
-    [48] = VARINFO_REGISTER(MotorInfo, PulseB, ReadOnly, "V相PWM占空比"),
-    [49] = VARINFO_REGISTER(MotorInfo, PulseC, ReadOnly, "W相PWM占空比"),
-    [50] = VARINFO_REGISTER(MotorInfo, PIDInfoIQ.Kp, ReadWrite, "q轴电流环Kp"),
-    [51] = VARINFO_REGISTER(MotorInfo, PIDInfoIQ.Ki, ReadWrite, "q轴电流环Ki"),
-    [52] = VARINFO_REGISTER(MotorInfo, PIDInfoIQ.Kd, ReadWrite, "q轴电流环Kd"),
-    [53] = VARINFO_REGISTER(MotorInfo, PIDInfoID.Kp, ReadWrite, "d轴电流环Kp"),
-    [54] = VARINFO_REGISTER(MotorInfo, PIDInfoID.Ki, ReadWrite, "d轴电流环Ki"),
-    [55] = VARINFO_REGISTER(MotorInfo, PIDInfoID.Kd, ReadWrite, "d轴电流环Kd"),
-    [56] = VARINFO_REGISTER(MotorInfo, PIDInfoSpeed.Kp, ReadWrite, "速度环Kp"),
-    [57] = VARINFO_REGISTER(MotorInfo, PIDInfoSpeed.Ki, ReadWrite, "速度环Ki"),
-    [58] = VARINFO_REGISTER(MotorInfo, PIDInfoSpeed.Kd, ReadWrite, "速度环Kd"),
-    [59] = VARINFO_REGISTER(MotorInfo, PIDInfoPosition.Kp, ReadWrite, "角度环Kp"),
-    [60] = VARINFO_REGISTER(MotorInfo, PIDInfoPosition.Ki, ReadWrite, "角度环Ki"),
-    [61] = VARINFO_REGISTER(MotorInfo, PIDInfoPosition.Kd, ReadWrite, "角度环Kd"),
-    [62] = VARINFO_REGISTER_G(PrintfDebugInfoFlag, ReadWrite, "打印调试信息标志位(0:关闭 1:开启)"),
-};
-
-/// @brief 通过名称获取变量信息
-/// @param motor 电机信息指针
-/// @param name 变量名称
-/// @return 变量信息
-static inline VarInfo_t GetVarInfoByName(const MotorInfo* motor, const char* name)
-{
-    for(uint32_t i = 0; i < sizeof(VarInfoTable) / sizeof(VarInfo_t); i++)
-    {
-        if(strlen(name) == VarInfoTable[i].nameLen
-            && strcmp(VarInfoTable[i].name, name) == 0)
-        {
-            VarInfo_t varInfo = VarInfoTable[i];
-            // 设置变量地址
-            if(varInfo.isMember)
-                varInfo.addr = (void*)((uintptr_t)motor + (uintptr_t)(varInfo.addr));
-            return varInfo;
-        }
-    }
-    VarInfo_t nullVarInfo = { 0 };
-    return nullVarInfo;
-}
-
-/// @brief 通过索引获取变量信息
-/// @param motor 电机信息指针
-/// @param index 变量索引
-/// @return 变量信息
-static inline VarInfo_t GetVarInfoByIndex(const MotorInfo* motor, uint32_t index)
-{
-    if(index < sizeof(VarInfoTable) / sizeof(VarInfo_t))
-    {
-        VarInfo_t varInfo = VarInfoTable[index];
-        // 设置变量地址
-        if(varInfo.isMember)
-            varInfo.addr = (void*)((uintptr_t)motor + (uintptr_t)(varInfo.addr));
-        return varInfo;
-    }
-    VarInfo_t nullVarInfo = { 0 };
-    return nullVarInfo;
-}
+/*------------------CAN 代码------------------*/
 
 /// @brief can发送心跳帧
 void canSendHeartbeatFrame(void)
 {
     static can_trasnmit_message_struct m;
-    m.tx_sfid = motor.MotorID << 5 | CanCommand_Hearbeat; // 标准帧ID
-    m.tx_ff = CAN_FF_STANDARD;  // 标准帧
-    m.tx_ft = CAN_FT_DATA;  // 数据帧
-    m.tx_dlen = 7;  // 数据长度
-    m.tx_data[0] = motor.CurMode;   // 当前模式
+    m.tx_sfid = motor.MotorID << 5 | CanCommand_Hearbeat;
+    m.tx_ff = CAN_FF_STANDARD;
+    m.tx_ft = CAN_FT_DATA;
+    m.tx_dlen = 7;
+    m.tx_data[0] = motor.CurMode;
     switch(motor.CurMode)
     {
     case MM_CurrentControl:
@@ -203,13 +39,12 @@ void canSendHeartbeatFrame(void)
         memset(m.tx_data + 1, 0x00, 4);
         break;
     }
-    m.tx_data[5] = motor.WarningInfo;   // 警告信息
-    m.tx_data[6] = motor.ErrorInfo; // 错误信息
+    m.tx_data[5] = motor.WarningInfo;
+    m.tx_data[6] = motor.ErrorInfo;
     CanSend(CAN0, &m);
 }
 
 /// @brief 依据接收到的数据索引帧拼接数据并发送
-/// @param msg 接收到的索引数据帧
 static void canReturnDataConcatenation(can_receive_message_struct* msg)
 {
     int count = 0;
@@ -308,198 +143,278 @@ static void canReturnDataConcatenation(can_receive_message_struct* msg)
             break;
         case DataIndex_HeartbeatCycle:
             if(count > 7) goto end;
-            // m.tx_data[count++] = HeartbeatCycle;
             break;
         default:
             goto end;
         }
     }
 end:
-    m.tx_sfid = motor.MotorID << 5 | CanCommand_returnData; // 标准帧ID
-    m.tx_ff = CAN_FF_STANDARD;  // 标准帧
-    m.tx_ft = CAN_FT_DATA;  // 数据帧
-    m.tx_dlen = count;  // 数据长度
+    m.tx_sfid = motor.MotorID << 5 | CanCommand_returnData;
+    m.tx_ff = CAN_FF_STANDARD;
+    m.tx_ft = CAN_FT_DATA;
+    m.tx_dlen = count;
     CanSend(CAN0, &m);
 }
 
 /// @brief can命令解析
-/// @param msg 接收到的数据帧
 void CanCommandAnalyze(can_receive_message_struct* msg)
 {
     switch(msg->rx_sfid & 0x0000001F)
     {
-    case CanCommand_setMotorMode:    // 设置电机模式
+    case CanCommand_setMotorMode:
         motor.NextMode = (MotorMode)msg->rx_data[0];
         break;
-    case CanCommand_setTargetPosition:   // 设置目标位置
+    case CanCommand_setTargetPosition:
         motor.AxisTargetAngle = *(float*)(msg->rx_data);
         break;
-    case CanCommand_setTargetSpeed:  // 设置目标速度
+    case CanCommand_setTargetSpeed:
         motor.AxisTargetSpeed = *(float*)(msg->rx_data);
         break;
-    case CanCommand_setTargetCurrent:    // 设置目标电流(力矩)
+    case CanCommand_setTargetCurrent:
         motor.TargetCurrent = *(float*)(msg->rx_data);
         break;
-    case CanCommand_setLimitSpeedANDCurrent: // 设置速度和电流限制
+    case CanCommand_setLimitSpeedANDCurrent:
         motor.AxisLimitSpeed = *(float*)(msg->rx_data);
         motor.LimitCurrent = *(float*)(msg->rx_data + 4);
         break;
-    case CanCommand_SaveConfig:  // 保存配置
-        // CmdUpdateSystemConfig(0, NULL);
+    case CanCommand_SaveConfig:
         break;
-    case CanCommand_setHeartbeat:   // 设置心跳周期
-        // HeartbeatFlag = msg->rx_data[0];
-        // HeartbeatCycle = msg->rx_data[1];
+    case CanCommand_setHeartbeat:
         break;
-    case CanCommand_setAntiCogging: // 开启抗齿槽力矩补偿
+    case CanCommand_setAntiCogging:
         motor.IsOpenAntiCoggingFlag = msg->rx_data[0];
         break;
-    case CanCommand_readData:   // 读取数据
+    case CanCommand_readData:
         canReturnDataConcatenation(msg);
         break;
-    case CanCommand_InterfaceModeSelect: // 选择板载4P接口的模式
+    case CanCommand_InterfaceModeSelect:
         break;
     default:
         break;
     }
 }
 
-/// @brief 获取变量类型字符串
-static const char* GetVarTypeStr(VarType_t type)
+/*------------------串口协议: 变量读写辅助函数------------------*/
+
+static uint8_t spv_read_warning(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)ctx; (void)addr; (void)type;
+    *(uint16_t*)out = (uint16_t)motor.WarningInfo;
+    *out_len = 2;
+    return 1;
+}
+
+static uint8_t spv_read_error(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)ctx; (void)addr; (void)type;
+    *(uint16_t*)out = (uint16_t)motor.ErrorInfo;
+    *out_len = 2;
+    return 1;
+}
+
+static uint8_t spv_read_detect_progress(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)addr; (void)type;
+    *out = ctx->detection_progress;
+    *out_len = 1;
+    return 1;
+}
+
+static uint8_t spv_read_detect_elapsed(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)addr; (void)type;
+    *(uint16_t*)out = ctx->detection_elapsed_ms;
+    *out_len = 2;
+    return 1;
+}
+
+static uint8_t spv_read_openloop_angle(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)ctx; (void)addr; (void)type;
+    float val = (motor.CurMode == MM_OpenLoopIF)
+                ? motor.OpenLoopTargetAngle_IF
+                : motor.OpenLoopTargetAngle_VF;
+    *(float*)out = val;
+    *out_len = 4;
+    return 1;
+}
+
+static uint8_t spv_write_openloop_angle(SP_Context_t* ctx, void* addr, uint8_t type, const uint8_t* data, uint16_t len)
+{
+    (void)ctx; (void)addr; (void)type;
+    if(len < 4) return SP_NAK_INVALID_LEN;
+    uint32_t raw = data[0] | ((uint32_t)data[1] << 8) |
+                   ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+    float val = *(float*)&raw;
+    if(motor.CurMode == MM_OpenLoopIF)
+        motor.OpenLoopTargetAngle_IF = val;
+    else
+        motor.OpenLoopTargetAngle_VF = val;
+    return 0;
+}
+
+static uint8_t spv_read_wdg_timeout(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)addr; (void)type;
+    *(uint16_t*)out = ctx->watchdog_timeout_ms;
+    *out_len = 2;
+    return 1;
+}
+
+static uint8_t spv_write_wdg_timeout(SP_Context_t* ctx, void* addr, uint8_t type, const uint8_t* data, uint16_t len)
+{
+    (void)ctx; (void)addr; (void)type;
+    if(len < 2) return SP_NAK_INVALID_LEN;
+    ctx->watchdog_timeout_ms = data[0] | ((uint16_t)data[1] << 8);
+    return 0;
+}
+
+static uint8_t spv_read_sysconfig(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)ctx; (void)addr; (void)type;
+    const uint8_t* src = (const uint8_t*)(SYSTEM_CONFIG_INFO_ADDR);
+    *out_len = sizeof(SystemConfigInfo);
+    memcpy(out, src, *out_len);
+    return 1;
+}
+
+static uint8_t spv_read_logs(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)ctx; (void)addr; (void)type;
+    uint8_t len = (uint8_t)*out_len;
+    if(len == 0) len = 255;	// 默认读取全部可用日志
+    Log_Read(out, len);
+    *out_len = len;
+    return 1;
+}
+
+static uint8_t spv_read_vfc(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)addr; (void)type;
+    *(uint32_t*)out = ctx->valid_frame_count;
+    *out_len = 4;
+    return 1;
+}
+
+static uint8_t spv_read_crc_errors(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
+{
+    (void)addr; (void)type;
+    *(uint32_t*)out = ctx->crc_error_count;
+    *out_len = 4;
+    return 1;
+}
+
+/*------------------变量映射表 (按协议索引 0-69)------------------*/
+static const SP_VarMapEntry_t sp_var_map[ ] = {
+    [0]  = { SP_TYPE_UINT8,  1, &motor.MotorID,                    NULL, NULL },					// 电机ID
+    [1]  = { SP_TYPE_UINT8,  0, &motor.PolePairs,                  NULL, NULL },					// 电机极对数
+    [2]  = { SP_TYPE_INT8,   0, &motor.Direction,                  NULL, NULL },					// 电机转向
+    [3]  = { SP_TYPE_INT16,  1, &motor.ReductionRatio,             NULL, NULL },					// 减速器减速比
+    [4]  = { SP_TYPE_UINT32, 0, &motor.MAXPulse,                   NULL, NULL },					// PWM最大计数值
+    [5]  = { SP_TYPE_FLOAT,  0, &motor.Resistance,                 NULL, NULL },					// 电机相电阻
+    [6]  = { SP_TYPE_FLOAT,  0, &motor.Inductance,                 NULL, NULL },					// 电机相电感
+    [7]  = { SP_TYPE_FLOAT,  0, &motor.MaxCurrent,                 NULL, NULL },					// 最大电流
+    [8]  = { SP_TYPE_FLOAT,  0, &motor.MaxSpeed,                   NULL, NULL },					// 最大速度
+    [9]  = { SP_TYPE_UINT8,  0, &motor.CurMode,                    NULL, NULL },					// 当前模式
+    [10] = { SP_TYPE_UINT8,  1, &motor.NextMode,                   NULL, NULL },					// 目标模式
+    [11] = { SP_TYPE_FLOAT,  0, &motor.Udc,                        NULL, NULL },					// 母线电压
+    [12] = { SP_TYPE_FLOAT,  0, &motor.Temp,                       NULL, NULL },					// 温度
+    [13] = { SP_TYPE_UINT16, 0, NULL, spv_read_warning,            NULL },							// 警告信息
+    [14] = { SP_TYPE_UINT16, 0, NULL, spv_read_error,              NULL },							// 错误信息
+    [15] = { SP_TYPE_UINT8,  0, NULL, spv_read_detect_progress,    NULL },							// 检测进度
+    [16] = { SP_TYPE_UINT16, 0, NULL, spv_read_detect_elapsed,     NULL },							// 检测已用时间
+    [17] = { SP_TYPE_FLOAT,  1, &motor.TargetCurrent,              NULL, NULL },					// 目标电流
+    [18] = { SP_TYPE_FLOAT,  1, &motor.LimitCurrent,               NULL, NULL },					// 限制电流
+    [19] = { SP_TYPE_FLOAT,  0, &motor.Ia,                         NULL, NULL },					// U相电流
+    [20] = { SP_TYPE_FLOAT,  0, &motor.Ib,                         NULL, NULL },					// V相电流
+    [21] = { SP_TYPE_FLOAT,  0, &motor.Ic,                         NULL, NULL },					// W相电流
+    [22] = { SP_TYPE_FLOAT,  0, &motor.Ialpha,                     NULL, NULL },					// α轴电流
+    [23] = { SP_TYPE_FLOAT,  0, &motor.Ibeta,                      NULL, NULL },					// β轴电流
+    [24] = { SP_TYPE_FLOAT,  0, &motor.Id,                         NULL, NULL },					// d轴电流
+    [25] = { SP_TYPE_FLOAT,  0, &motor.Iq,                         NULL, NULL },					// q轴电流
+    [26] = { SP_TYPE_FLOAT,  0, &motor.AxisSpeed,                  NULL, NULL },					// 输出轴速度
+    [27] = { SP_TYPE_FLOAT,  1, &motor.TargetSpeed,                NULL, NULL },					// 目标速度
+    [28] = { SP_TYPE_FLOAT,  1, &motor.AxisTargetSpeed,            NULL, NULL },					// 输出轴目标速度
+    [29] = { SP_TYPE_FLOAT,  1, &motor.LimitSpeed,                 NULL, NULL },					// 限制速度
+    [30] = { SP_TYPE_FLOAT,  1, &motor.AxisLimitSpeed,             NULL, NULL },					// 输出轴限制速度
+    [31] = { SP_TYPE_FLOAT,  0, &motor.Angle,                      NULL, NULL },					// 电角度
+    [32] = { SP_TYPE_FLOAT,  1, &motor.TargetAngle,                NULL, NULL },					// 目标电角度
+    [33] = { SP_TYPE_FLOAT,  0, &motor.AxisAngle,                  NULL, NULL },					// 输出轴单圈角度
+    [34] = { SP_TYPE_FLOAT,  0, &motor.AxisAccAngle,               NULL, NULL },					// 输出轴累积角度
+    [35] = { SP_TYPE_FLOAT,  1, &motor.AxisTargetAngle,            NULL, NULL },					// 输出轴目标角度
+    [36] = { SP_TYPE_FLOAT,  0, &motor.Ualpha,                     NULL, NULL },					// α轴电压
+    [37] = { SP_TYPE_FLOAT,  0, &motor.Ubeta,                      NULL, NULL },					// β轴电压
+    [38] = { SP_TYPE_FLOAT,  0, &motor.Uq,                         NULL, NULL },					// q轴电压
+    [39] = { SP_TYPE_FLOAT,  0, &motor.Ud,                         NULL, NULL },					// d轴电压
+    [40] = { SP_TYPE_FLOAT,  0, &motor.Ua,                         NULL, NULL },					// U相电压
+    [41] = { SP_TYPE_FLOAT,  0, &motor.Ub,                         NULL, NULL },					// V相电压
+    [42] = { SP_TYPE_FLOAT,  0, &motor.Uc,                         NULL, NULL },					// W相电压
+    [43] = { SP_TYPE_UINT32, 0, &motor.PulseA,                     NULL, NULL },					// U相PWM
+    [44] = { SP_TYPE_UINT32, 0, &motor.PulseB,                     NULL, NULL },					// V相PWM
+    [45] = { SP_TYPE_UINT32, 0, &motor.PulseC,                     NULL, NULL },					// W相PWM
+    [46] = { SP_TYPE_FLOAT,  1, NULL, spv_read_openloop_angle,     spv_write_openloop_angle },	// 开环目标角度
+    [47] = { SP_TYPE_UINT8,  1, &motor.IsOpenAntiCoggingFlag,      NULL, NULL },					// 抗齿槽开关
+    [48] = { SP_TYPE_UINT8,  0, &motor.AnticoggingCalibratedFlag,  NULL, NULL },					// 抗齿槽已校准
+    [49] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoIQ.Kp,               NULL, NULL },					// q轴电流环Kp
+    [50] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoIQ.Ki,               NULL, NULL },					// q轴电流环Ki
+    [51] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoIQ.Kd,               NULL, NULL },					// q轴电流环Kd
+    [52] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoID.Kp,               NULL, NULL },					// d轴电流环Kp
+    [53] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoID.Ki,               NULL, NULL },					// d轴电流环Ki
+    [54] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoID.Kd,               NULL, NULL },					// d轴电流环Kd
+    [55] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoSpeed.Kp,            NULL, NULL },					// 速度环Kp
+    [56] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoSpeed.Ki,            NULL, NULL },					// 速度环Ki
+    [57] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoSpeed.Kd,            NULL, NULL },					// 速度环Kd
+    [58] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoPosition.Kp,         NULL, NULL },					// 位置环Kp
+    [59] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoPosition.Ki,         NULL, NULL },					// 位置环Ki
+    [60] = { SP_TYPE_FLOAT,  1, &motor.PIDInfoPosition.Kd,         NULL, NULL },					// 位置环Kd
+    [61] = { SP_TYPE_UINT8,  1, &motor.HeartbeatFlag,              NULL, NULL },					// CAN心跳开关
+    [62] = { SP_TYPE_UINT8,  1, &motor.HeartbeatCycle,             NULL, NULL },					// CAN心跳周期
+    [63] = { SP_TYPE_UINT8,  1, &motor.Interface4PMode,            NULL, NULL },					// 4P接口模式
+    [64] = { SP_TYPE_UINT16, 1, NULL, spv_read_wdg_timeout,        spv_write_wdg_timeout },		// 通信看门狗超时
+    [65] = { SP_TYPE_UINT32, 0, NULL, spv_read_vfc,                NULL },							// 有效帧计数
+    [66] = { SP_TYPE_UINT32, 0, NULL, spv_read_crc_errors,         NULL },							// CRC错误计数
+    [68] = { 0,              0, NULL, spv_read_sysconfig,          NULL },							// SystemConfigInfo
+    [69] = { SP_TYPE_LOGT,   0, NULL, spv_read_logs,               NULL },							// LogDatas
+};
+#define SP_VAR_COUNT (sizeof(sp_var_map) / sizeof(sp_var_map[0]))
+
+/*------------------命令处理函数------------------*/
+
+/// @brief 获取变量类型的字节数
+static uint8_t sp_get_type_size(uint8_t type)
 {
     switch(type)
     {
-    case VarType_Uint8:
-        return "uint8_t";
-    case VarType_Int8:
-        return "int8_t";
-    case VarType_Uint16:
-        return "uint16_t";
-    case VarType_Int16:
-        return "int16_t";
-    case VarType_Uint32:
-        return "uint32_t";
-    case VarType_Int32:
-        return "int32_t";
-    case VarType_Float:
-        return "float";
-    case VarType_String:
-        return "string";
-    default:
-        return "unknown";
+    case SP_TYPE_UINT8:  case SP_TYPE_INT8:  return 1;
+    case SP_TYPE_UINT16: case SP_TYPE_INT16: return 2;
+    case SP_TYPE_UINT32: case SP_TYPE_INT32: case SP_TYPE_FLOAT: return 4;
+    case SP_TYPE_UINT64: case SP_TYPE_INT64: case SP_TYPE_DOUBLE: return 8;
+    default: return 0;
     }
 }
 
-/// @brief 获取警告信息字符串
-static const char* GetWarningStr(WarningType type)
+/// @brief 处理 0x00 紧急停止
+static void SP_CmdEmergencyStop(SP_Context_t* ctx)
 {
-    switch(type)
-    {
-    case Warning_Null:
-        return "Null";
-    case Warning_PowerLowVoltage:
-        return "PowerLowVoltage";
-    case Warning_TemperatureHigh:
-        return "TemperatureHigh";
-    }
-    return "";
+    (void)ctx;
+    if(ctx->frame_len < 4) return;
+    uint32_t magic = *(uint32_t*)ctx->frame_data;
+    if(magic != 0x53544F50) return;	// 校验魔数 "STOP"
+
+    ClosePWM( );
+    motor.TargetCurrent = 0.0f;
+    motor.AxisTargetSpeed = 0.0f;
+    motor.NextMode = MM_NULL;
 }
 
-/// @brief 获取错误信息字符串
-static const char* GetErrorStr(ErrorType type)
+/// @brief 处理 0x03 保存配置
+static void SP_CmdSave(SP_Context_t* ctx)
 {
-    switch(type)
-    {
-    case Error_Null:
-        return "Null";
-    case Error_EncoderReadError:
-        return "EncoderReadError";
-    case Error_PowerLowVoltage:
-        return "PowerLowVoltage";
-    case Error_PowerHighVoltage:
-        return "PowerHighVoltage";
-    case Error_PolePairsError:
-        return "PolePairsError";
-    case Error_ResistanceError:
-        return "ResistanceError";
-    case Error_InductanceError:
-        return "InductanceError";
-    case Error_DirectionError:
-        return "DirectionError";
-    case Error_MaxCurrentError:
-        return "MaxCurrentError";
-    case Error_TemperatureHigh:
-        return "TemperatureHigh";
-    case Error_Unknown:
-    default:
-        return "Unknown";
-    }
-}
+    uint8_t resp[2];
+    uint8_t result = 0;
 
-/// @brief 获取电机模式字符串
-static const char* GetMotorModeStr(MotorMode mode)
-{
-    switch(mode)
-    {
-    case MM_NULL:
-        return "NULL";
-    case MM_DetectingResistance:
-        return "DetectingResistance";
-    case MM_DetectingInductance:
-        return "DetectingInductance";
-    case MM_EncoderCalibration:
-        return "EncoderCalibration";
-    case MM_AnticoggingCalibration:
-        return "AnticoggingCalibration";
-    case MM_CurrentControl:
-        return "CurrentControl";
-    case MM_SpeedControl:
-        return "SpeedControl";
-    case MM_PositionControl:
-        return "PositionControl";
-    case MM_Error:
-        return "Error";
-    default:
-        return "Unknown";
-    }
-}
-
-/// @brief 获取固件版本命令
-static int32_t CmdGetVer(int32_t argc, char** argv)
-{
-    if(argc > 1)
-    {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
-    }
-
-    Log_Printf("YXS-FOC Firmware Version: %s\n", "F1.0.0");
-    return CMD_SUCCESS;
-}
-
-/// @brief 重启系统命令
-static int32_t CmdReBoot(int32_t argc, char** argv)
-{
-    if(argc > 1)
-    {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
-    }
-
-    ClosePWM( );    // 关闭PWM
-    __disable_irq( );   // 关闭中断
-    NVIC_SystemReset( );    // 系统重启
-    return CMD_SUCCESS;
-}
-
-/// @brief 更新Flash中的系统配置信息
-static int32_t CmdUpdateSystemConfig(int32_t argc, char** argv)
-{
-    if(argc > 1)
-    {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
-    }
+    ClosePWM( );
+    motor.TargetCurrent = 0.0f;
 
     SystemConfigInfo info = {
         .MotorID = motor.MotorID,
@@ -522,366 +437,422 @@ static int32_t CmdUpdateSystemConfig(int32_t argc, char** argv)
         .HeartbeatCycle = motor.HeartbeatCycle,
     };
 
-    /// 写基本信息到Flash
-    uint8_t data[sizeof(SystemConfigInfo) + sizeof(uint8_t)] = { 0 };
-    data[0] = 0;    // 表示配置已经改变
-    memcpy((uint8_t*)data + sizeof(data[0]), &info, sizeof(SystemConfigInfo));
-    FMCErasePages(CONFIG_CHANGED_FLAG_ADDR, 1);  // 擦除Flash页
-    FMCWriteBytes(CONFIG_CHANGED_FLAG_ADDR, data, sizeof(data)); // 写入Flash
-    /// 将抗齿槽力矩表写入Flash
-    FMCWriteWords(ANTICOGING_TABLE_ADDR, (uint32_t*)motor.AnticogongTorqueTable, ANTICOGING_TABLE_NUM);
+    uint8_t data[sizeof(SystemConfigInfo) + 1];
+    _Static_assert(sizeof(data) >= sizeof(SystemConfigInfo) + 1, "Save buffer too small");
+    data[0] = 0;
+    memcpy(&data[1], &info, sizeof(SystemConfigInfo));
+    FMCErasePages(CONFIG_CHANGED_FLAG_ADDR, 1);
+    FMCWriteBytes(CONFIG_CHANGED_FLAG_ADDR, data, sizeof(data));
+    FMCWriteWords(ANTICOGING_TABLE_ADDR, (uint32_t*)motor.AnticogongTorqueTable,
+                  ANTICOGING_TABLE_NUM);
 
-    Log_Printf("Update System Config Success\n");
-    return CMD_SUCCESS;
+    resp[0] = SP_GetStatusFlags(ctx);
+    resp[1] = result;
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_SAVE_RESP, ctx->frame_seqid, resp, 2);
 }
 
-/// @brief 获取变量值命令
-static int32_t CmdGetVar(int32_t argc, char** argv)
+/// @brief 处理 0x05 批量写入变量
+static void SP_CmdWriteVar(SP_Context_t* ctx)
 {
-    if(argc < 2)
-    {
-        Log_Printf("ERROR-命令格式错误,正确格式: getVar 变量名1 [变量名2 ...]\n");
-        return CMD_FAIL;
-    }
+    uint8_t resp[1 + 2 * 64];
+    uint8_t resp_len = 1;
+    resp[0] = SP_GetStatusFlags(ctx);
 
-    for(int32_t i = 1; i < argc; i++)
-    {
-        char* varName = argv[i];
+    uint8_t pos = 0;
+    uint8_t remaining = ctx->frame_len;
 
-        VarInfo_t varInfo = GetVarInfoByName(&motor, varName);
-        if(varInfo.name == NULL || varInfo.nameLen == 0 || varInfo.addr == NULL)
+    while(remaining >= 1)
+    {
+        uint8_t var_idx = ctx->frame_data[pos++];
+        remaining--;
+
+        if(var_idx >= SP_VAR_COUNT)
         {
-            Log_Printf("ERROR-不存在变量<%s>\n", varName);
-            continue;
+            resp[resp_len++] = var_idx;
+            resp[resp_len++] = SP_NAK_INVALID_INDEX;
+            break;
         }
 
-        switch(varInfo.type)
-        {
-        case VarType_Uint8:
-            if(varInfo.GetStrFunc != NULL)
-            {
-                const char* descStr = varInfo.GetStrFunc(*(uint8_t*)(varInfo.addr));
-                Log_Printf("变量<%s>的值为: %s(%u)\n", varName, descStr, *(uint8_t*)(varInfo.addr));
-            }
-            else
-            {
-                Log_Printf("变量<%s>的值为: %u\n", varName, *(uint8_t*)(varInfo.addr));
-            }
-            break;
-        case VarType_Int8:
-            Log_Printf("变量<%s>的值为: %d\n", varName, *(int8_t*)(varInfo.addr));
-            break;
-        case VarType_Uint16:
-            Log_Printf("变量<%s>的值为: %u\n", varName, *(uint16_t*)(varInfo.addr));
-            break;
-        case VarType_Int16:
-            Log_Printf("变量<%s>的值为: %d\n", varName, *(int16_t*)(varInfo.addr));
-            break;
-        case VarType_Uint32:
-            Log_Printf("变量<%s>的值为: %u\n", varName, *(uint32_t*)(varInfo.addr));
-            break;
-        case VarType_Int32:
-            Log_Printf("变量<%s>的值为: %d\n", varName, *(int32_t*)(varInfo.addr));
-            break;
-        case VarType_Float:
-            Log_Printf("变量<%s>的值为: %.6f\n", varName, *(float*)(varInfo.addr));
-            break;
-        case VarType_String:
-            Log_Printf("变量<%s>的值为: %s\n", varName, (char*)(varInfo.addr));
-            break;
-        default:
-            Log_Printf("ERROR-变量<%s>为不支持的类型\n", varName);
+        uint8_t type_size = sp_get_type_size(ctx->var_map[var_idx].type);
+        if(type_size == 0)
+        {/// 变长类型暂不支持批量写入
+            resp[resp_len++] = var_idx;
+            resp[resp_len++] = SP_NAK_UNSUPPORTED_CMD;
             break;
         }
+
+        if(remaining < type_size)
+        {
+            resp[resp_len++] = var_idx;
+            resp[resp_len++] = SP_NAK_INVALID_LEN;
+            break;
+        }
+
+        uint8_t r = SP_WriteVariable(ctx, var_idx, &ctx->frame_data[pos], type_size);
+        pos += type_size;
+        remaining -= type_size;
+
+        if(var_idx == 0)
+            SP_SetDeviceAddr(ctx, motor.MotorID);
+
+        resp[resp_len++] = var_idx;
+        resp[resp_len++] = r;
     }
-    return CMD_SUCCESS;
+
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_WRITE_VAR_RESP, ctx->frame_seqid, resp, resp_len);
 }
 
-/// @brief 设置变量值命令
-static int32_t CmdSetVar(int32_t argc, char** argv)
+/// @brief 处理 0x0D 批量读取变量
+static void SP_CmdReadVar(SP_Context_t* ctx)
 {
-    if(argc < 3 || (argc - 1) % 2 != 0)
+    uint8_t resp[1 + SP_MAX_DATA_LEN];
+    uint16_t data_len = 0;
+    resp[0] = SP_GetStatusFlags(ctx);
+
+    for(uint8_t i = 0; i < ctx->frame_len; i++)
     {
-        Log_Printf("ERROR-命令格式错误,正确格式: setVar 变量名1 变量值1 [变量名2 变量值2 ...]\n");
-        return CMD_FAIL;
+        uint8_t idx = ctx->frame_data[i];
+        uint16_t value_len = 0;
+        uint16_t remaining = SP_MAX_DATA_LEN - data_len;
+        if(remaining < 8) break;
+
+        if(SP_ReadVariable(ctx, idx, &resp[1 + data_len], &value_len))
+            data_len += value_len;
     }
 
-    for(int32_t i = 1; i < argc; i += 2)
-    {
-        char* varName = argv[i];
-        char* varValueStr = argv[i + 1];
-
-        VarInfo_t varInfo = GetVarInfoByName(&motor, varName);
-        if(varInfo.name == NULL || varInfo.nameLen == 0 || varInfo.addr == NULL)
-        {
-            Log_Printf("ERROR-不存在变量<%s>\n", varName);
-            continue;
-        }
-        if(varInfo.permission == ReadOnly)
-        {
-            Log_Printf("ERROR-变量<%s>是只读的\n", varName);
-            continue;
-        }
-
-        char* endPtr;
-        int32_t varValueInt = 0;
-        float varValueFloat = 0.0F;
-        uint8_t isValid = 1;    // 变量值是否合法标志位
-        switch(varInfo.type)
-        {
-        case VarType_Uint8:
-            varValueInt = strtol(varValueStr, &endPtr, 10);
-            if(*endPtr != '\0' || varValueInt < 0 || varValueInt > 255)
-                isValid = 0;
-            else
-                *(uint8_t*)(varInfo.addr) = (uint8_t)varValueInt;
-            break;
-        case VarType_Int8:
-            varValueInt = strtol(varValueStr, &endPtr, 10);
-            if(*endPtr != '\0' || varValueInt < -128 || varValueInt > 127)
-                isValid = 0;
-            else
-                *(int8_t*)(varInfo.addr) = (int8_t)varValueInt;
-            break;
-        case VarType_Uint16:
-            varValueInt = strtol(varValueStr, &endPtr, 10);
-            if(*endPtr != '\0' || varValueInt < 0 || varValueInt > 65535)
-                isValid = 0;
-            else
-                *(uint16_t*)(varInfo.addr) = (uint16_t)varValueInt;
-            break;
-        case VarType_Int16:
-            varValueInt = strtol(varValueStr, &endPtr, 10);
-            if(*endPtr != '\0' || varValueInt < -32768 || varValueInt > 32767)
-                isValid = 0;
-            else
-                *(int16_t*)(varInfo.addr) = (int16_t)varValueInt;
-            break;
-        case VarType_Uint32:
-            varValueInt = strtol(varValueStr, &endPtr, 10);
-            if(*endPtr != '\0' || varValueInt < 0)
-                isValid = 0;
-            else
-                *(uint32_t*)(varInfo.addr) = (uint32_t)varValueInt;
-            break;
-        case VarType_Int32:
-            varValueInt = strtol(varValueStr, &endPtr, 10);
-            if(*endPtr != '\0')
-                isValid = 0;
-            else
-                *(int32_t*)(varInfo.addr) = (int32_t)varValueInt;
-            break;
-        case VarType_Float:
-            varValueFloat = strtof(varValueStr, &endPtr);
-            if(*endPtr != '\0')
-                isValid = 0;
-            else
-                *(float*)(varInfo.addr) = varValueFloat;
-            break;
-        case VarType_String:
-            strncpy((char*)(varInfo.addr), varValueStr, strlen(varValueStr) + 1);
-            break;
-        default:
-            Log_Printf("ERROR-变量<%s>为不支持的类型\n", varName);
-            isValid = 0;
-            break;
-        }
-
-        if(isValid)
-            Log_Printf("SUCCESS-变量<%s>已设置为%s\n", varName, varValueStr);
-        else
-            Log_Printf("ERROR-变量<%s>的值<%s>无效\n", varName, varValueStr);
-    }
-    return CMD_SUCCESS;
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_RETURN_VAR, ctx->frame_seqid, resp, (uint8_t)(1 + data_len));
 }
 
-/// @brief 检测电机电阻命令
-static int32_t CmdCalRes(int32_t argc, char** argv)
+/// @brief 处理 0x07 系统复位
+static void SP_CmdReset(SP_Context_t* ctx)
 {
-    if(argc > 1)
+    if(ctx->frame_len < 4)
     {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
+    }
+    uint32_t magic = *(uint32_t*)ctx->frame_data;
+    if(magic != 0x52455354)	// 校验魔数 "REST"
+    {
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
     }
 
-    motor.NextMode = MM_DetectingResistance;
-    return CMD_SUCCESS;
+    uint8_t resp = SP_GetStatusFlags(ctx);
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_RESET_RESP, ctx->frame_seqid, &resp, 1);
+
+    UsartFlushBuffer( );
+    Delay_ms(5);
+    ClosePWM( );
+    __disable_irq( );
+    NVIC_SystemReset( );
 }
 
-/// @brief 检测电机电感命令
-static int32_t CmdCalInd(int32_t argc, char** argv)
+/// @brief 处理 0x0F 数据流配置
+static void SP_CmdStreamCfg(SP_Context_t* ctx)
 {
-    if(argc > 1)
+    if(ctx->frame_len < 2)
     {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
     }
 
-    motor.NextMode = MM_DetectingInductance;
-    return CMD_SUCCESS;
+    uint16_t period = ctx->frame_data[0] | ((uint16_t)ctx->frame_data[1] << 8);
+    uint8_t var_count = ctx->frame_len - 2;
+
+    if(period == 0xFFFF)
+    {/// 停止数据流
+        ctx->stream.active = 0;
+    }
+    else if(period == 0xFFFE)
+    {/// 查询当前配置
+        uint8_t resp[2 + SP_MAX_STREAM_VARS];
+        resp[0] = SP_GetStatusFlags(ctx);
+        resp[1] = ctx->stream.seqid;
+        memcpy(&resp[2], ctx->stream.var_indices, ctx->stream.var_count);
+        SP_SendFrame(ctx, ctx->frame_from, SP_CMD_STREAM_CFG_RESP, ctx->frame_seqid,
+                     resp, (uint8_t)(2 + ctx->stream.var_count));
+        return;
+    }
+    else
+    {/// 启动数据流
+        if(var_count > SP_MAX_STREAM_VARS) var_count = SP_MAX_STREAM_VARS;
+        ctx->stream.period_ms = period;
+        ctx->stream.var_count = var_count;
+        memcpy(ctx->stream.var_indices, &ctx->frame_data[2], var_count);
+        ctx->stream.active = 1;
+        ctx->stream.seqid = 0;
+        ctx->stream.next_send_time_ms = 0;
+        ctx->stream.target_addr = ctx->frame_from;
+    }
+
+    uint8_t resp[2 + SP_MAX_STREAM_VARS];
+    resp[0] = SP_GetStatusFlags(ctx);
+    resp[1] = ctx->stream.seqid;
+    memcpy(&resp[2], ctx->stream.var_indices, ctx->stream.var_count);
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_STREAM_CFG_RESP, ctx->frame_seqid,
+                 resp, (uint8_t)(2 + ctx->stream.var_count));
 }
 
-/// @brief 编码器校准命令
-static int32_t CmdCalEnc(int32_t argc, char** argv)
+/// @brief 处理 0x14 批量变量组读取
+static void SP_CmdBatchRead(SP_Context_t* ctx)
 {
-    if(argc > 1)
+    uint8_t data[1 + SP_MAX_DATA_LEN];
+    uint16_t data_len = 0;
+    data[0] = SP_GetStatusFlags(ctx);
+
+    for(uint8_t i = 0; i < ctx->stream.var_count; i++)
     {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
+        uint16_t value_len = 0;
+        uint16_t remaining = SP_MAX_DATA_LEN - data_len;
+        if(remaining < 8) break;
+
+        if(SP_ReadVariable(ctx, ctx->stream.var_indices[i], &data[1 + data_len], &value_len))
+            data_len += value_len;
     }
 
-    motor.NextMode = MM_EncoderCalibration;
-    return CMD_SUCCESS;
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_BATCH_READ_RESP, ctx->frame_seqid,
+                 data, (uint8_t)(1 + data_len));
 }
 
-/// @brief 抗齿槽力矩校准命令
-static int32_t CmdCalCog(int32_t argc, char** argv)
+/// @brief 处理 0x21 Ping
+static void SP_CmdPing(SP_Context_t* ctx)
 {
-    if(argc > 1)
-    {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
-    }
-
-    motor.NextMode = MM_AnticoggingCalibration;
-    return CMD_SUCCESS;
+    uint8_t resp = SP_GetStatusFlags(ctx);
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_PING_RESP, ctx->frame_seqid, &resp, 1);
 }
 
-/// @brief 打印电机配置信息命令
-static int32_t CmdGetInfo(int32_t argc, char** argv)
+/*------------------长数据读写------------------*/
+
+#define SP_LONG_READ_CHUNK  248	/* 每片最大数据字节数 (255-1状态-1总片数-1片序号-2预留) */
+#define SP_LONG_WRITE_CHUNK 243	/* 每片最大数据字节数 (255-1索引-2总长-1总片数-1片序号) */
+
+/// @brief 处理 0x0B 长数据读取
+static void SP_CmdLongRead(SP_Context_t* ctx)
 {
-    if(argc > 1)
+    if(ctx->frame_len < 3)
     {
-        Log_Printf("ERROR-存在未知参数<%s>\n", argv[1]);
-        return CMD_FAIL;
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
     }
 
-    Log_Printf("电机配置信息:\n");
-    Log_Printf("  MotorID: %d\n", motor.MotorID);
-    Log_Printf("  PolePairs: %d\n", motor.PolePairs);
-    Log_Printf("  Direction: %s\n", motor.Direction == CW ? "CW" : (motor.Direction == CCW ? "CCW" : "ERROR"));
-    Log_Printf("  Udc: %.6f\n", motor.Udc);
-    Log_Printf("  Temp: %.6f\n", motor.Temp);
-    Log_Printf("  MotorMode: %s\n", GetMotorModeStr(motor.CurMode));
-    Log_Printf("  Resistance: %.6f\n", motor.Resistance);
-    Log_Printf("  Inductance: %.6f\n", motor.Inductance);
-    Log_Printf("  ReductionRatio: %d\n", motor.ReductionRatio);
-    Log_Printf("  MaxCurrent: %.6f\n", motor.MaxCurrent);
-    Log_Printf("  MaxSpeed: %.6f\n", motor.MaxSpeed);
-    Log_Printf("  IsOpenAntiCoggingFlag: %s\n", motor.IsOpenAntiCoggingFlag == 1 ? "YES" : (motor.IsOpenAntiCoggingFlag == 0 ? "NO" : "ERROR"));
-    Log_Printf("  AnticoggingCalibrated: %s\n", motor.AnticoggingCalibratedFlag == 1 ? "YES" : (motor.AnticoggingCalibratedFlag == 0 ? "NO" : "ERROR"));
-    Log_Printf("  EncoderOffset: %d\n", Encoder.OffsetCount);
-    Log_Printf("  CurrentKp: %.6f\n", motor.PIDInfoID.Kp);
-    Log_Printf("  CurrentKi: %.6f\n", motor.PIDInfoID.Ki);
-    Log_Printf("  SpeedKp: %.6f\n", motor.PIDInfoSpeed.Kp);
-    Log_Printf("  SpeedKi: %.6f\n", motor.PIDInfoSpeed.Ki);
-    Log_Printf("  PositionKp: %.6f\n", motor.PIDInfoPosition.Kp);
-    Log_Printf("  PositionKi: %.6f\n", motor.PIDInfoPosition.Ki);
-    Log_Printf("  HeartbeatFlag: %s\n", motor.HeartbeatFlag == 1 ? "YES" : (motor.HeartbeatFlag == 0 ? "NO" : "ERROR"));
-    Log_Printf("  HeartbeatCycle: %d\n", motor.HeartbeatCycle);
-    Log_Printf("  WarningInfo: %s\n", GetWarningStr(motor.WarningInfo));
-    Log_Printf("  ErrorInfo: %s\n", GetErrorStr(motor.ErrorInfo));
-    return CMD_SUCCESS;
+    uint8_t  var_idx  = ctx->frame_data[0];
+    uint16_t read_len = ctx->frame_data[1] | ((uint16_t)ctx->frame_data[2] << 8);
+
+    /* 读取变量全部数据 */
+    uint8_t buffer[SP_MAX_DATA_LEN];
+    uint16_t total_len = sizeof(buffer);
+    if(!SP_ReadVariable(ctx, var_idx, buffer, &total_len))
+    {
+        SP_SendNak(ctx, SP_NAK_INVALID_INDEX);
+        return;
+    }
+
+    if(read_len == 0 || read_len > total_len) read_len = total_len;
+
+    uint8_t total_frags = (uint8_t)((read_len + SP_LONG_READ_CHUNK - 1) / SP_LONG_READ_CHUNK);
+
+    for(uint8_t frag = 0; frag < total_frags; frag++)
+    {
+        uint16_t offset = (uint16_t)frag * SP_LONG_READ_CHUNK;
+        uint8_t  chunk_len = (uint8_t)((read_len - offset > SP_LONG_READ_CHUNK)
+                                       ? SP_LONG_READ_CHUNK : (read_len - offset));
+
+        uint8_t resp[3 + SP_LONG_READ_CHUNK];	// 251字节
+        resp[0] = SP_GetStatusFlags(ctx);
+        resp[1] = total_frags;
+        resp[2] = frag;
+        memcpy(&resp[3], &buffer[offset], chunk_len);
+
+        SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_READ_RESP, ctx->frame_seqid,
+                     resp, (uint8_t)(3 + chunk_len));
+    }
 }
 
-/// @brief 列出所有变量信息
-static int32_t CmdListVar(int32_t argc, char** argv)
+/// @brief 处理 0x12 长数据写入
+static void SP_CmdLongWrite(SP_Context_t* ctx)
 {
-    if(argc <= 1)
+    if(ctx->frame_len < 5)
     {
-        Log_Printf("ERROR-命令格式错误,正确格式: listVars [all] [变量1 变量2 ...]\n");
-        return CMD_FAIL;
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
     }
 
-    Log_Printf("变量信息列表:\n");
-    if(strcmp(argv[1], "all") == 0 && strlen(argv[1]) == 3)
-    {/// 列出所有变量信息
-        for(uint32_t i = 0; i < sizeof(VarInfoTable) / sizeof(VarInfo_t); i++)
-        {
-            VarInfo_t varInfo = VarInfoTable[i];
-            Log_Printf("  %s (%s) [%s]: %s\n",
-                varInfo.name,
-                GetVarTypeStr(varInfo.type),
-                (varInfo.permission == ReadOnly) ? "只读" : "读写",
-                varInfo.desc);
-        }
-        return CMD_SUCCESS;
-    }
+    uint8_t  var_idx     = ctx->frame_data[0];
+    uint16_t total_len   = ctx->frame_data[1] | ((uint16_t)ctx->frame_data[2] << 8);
+    uint8_t  total_frags = ctx->frame_data[3];
+    uint8_t  frag_seq    = ctx->frame_data[4];
+    uint16_t frag_len    = ctx->frame_len - 5;
 
-    /// 列出指定变量信息
-    for(int32_t i = 1; i < argc; i++)
+    if(var_idx >= SP_VAR_COUNT)
     {
-        const char* varName = argv[i];
-        VarInfo_t varInfo = GetVarInfoByName(&motor, varName);
-        if(varInfo.name == NULL || varInfo.nameLen == 0 || varInfo.addr == NULL)
-        {
-            Log_Printf("ERROR-不存在变量<%s>\n", varName);
-            continue;
-        }
-
-        Log_Printf("  %s (%s) [%s]: %s\n",
-            varInfo.name,
-            GetVarTypeStr(varInfo.type),
-            (varInfo.permission == ReadOnly) ? "只读" : "读写",
-            varInfo.desc);
+        SP_SendNak(ctx, SP_NAK_INVALID_INDEX);
+        return;
     }
-    return CMD_SUCCESS;
+
+    /* 首片初始化 */
+    if(frag_seq == 0)
+    {
+        ctx->long_write_var_idx = var_idx;
+        ctx->long_write_total_len = total_len;
+        ctx->long_write_total_frags = total_frags;
+        ctx->long_write_received = 0;
+        ctx->long_write_last_frag = 0;
+    }
+
+    /* 序号校验 */
+    if(frag_seq != ctx->long_write_last_frag)
+    {
+        uint8_t resp[2] = { SP_GetStatusFlags(ctx), 2 };
+        SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_WRITE_RESP, ctx->frame_seqid, resp, 2);
+        return;
+    }
+    ctx->long_write_last_frag = frag_seq + 1;
+
+    /* 累积长度检查 */
+    if(ctx->long_write_received + frag_len > SP_MAX_DATA_LEN)
+    {
+        uint8_t resp[2] = { SP_GetStatusFlags(ctx), 3 };
+        SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_WRITE_RESP, ctx->frame_seqid, resp, 2);
+        return;
+    }
+
+    /* 暂存分片数据到 frame_data (当前帧处理完毕后 frame_data 不会被覆盖直到下一帧) */
+    /* 注意: 此处 frame_data 正被当前帧占用，将其 data 部分(偏移5)写入到累积区 */
+    static uint8_t sp_long_write_buf[SP_MAX_DATA_LEN];	// 长写累积缓冲
+
+    memcpy(&sp_long_write_buf[ctx->long_write_received], &ctx->frame_data[5], frag_len);
+    ctx->long_write_received += frag_len;
+
+    /* 末片: 最终写入 */
+    uint8_t result = 0;
+    if(frag_seq == total_frags - 1)
+    {
+        result = SP_WriteVariable(ctx, var_idx, sp_long_write_buf, ctx->long_write_received);
+    }
+
+    uint8_t resp[2] = { SP_GetStatusFlags(ctx), result };
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_WRITE_RESP, ctx->frame_seqid, resp, 2);
 }
 
-/// @brief 列出所有命令
-static int32_t CmdListCmd(int32_t argc, char** argv)
+/*------------------设备发现与UID------------------*/
+
+/// @brief 处理 0x09 设备发现 (广播)
+static void SP_CmdDiscovery(SP_Context_t* ctx)
 {
-    if(argc <= 1)
+    /* 检查本设备 ID 是否在已发现列表中 */
+    for(uint8_t i = 0; i < ctx->frame_len; i++)
     {
-        Log_Printf("ERROR-命令格式错误,正确格式: listCmds [all] [命令1 命令2 ...]\n");
-        return CMD_FAIL;
+        if(ctx->frame_data[i] == motor.MotorID) return;  // 已在列表中，不回复
     }
 
-    Log_Printf("命令列表:\n");
-    if(strcmp(argv[1], "all") == 0 || strlen(argv[1]) == 3)
-    {
-        for(uint32_t i = 0; i < CmdTableSize; i++)
-        {
-            Log_Printf("  %s: %s\n", CmdTable[i].name, CmdTable[i].desc);
-        }
-        return CMD_SUCCESS;
-    }
+    /* 随机延迟 0~200ms 防止碰撞 */
+    uint32_t delay_us = (GetNowTime_us( ) ^ motor.MotorID) % 200001;
+    Delay_us(delay_us);
 
-    for(int32_t i = 1; i < argc; i++)
-    {
-        const char* cmdName = argv[i];
-        uint8_t found = 0;
-        for(uint32_t j = 0; j < CmdTableSize; j++)
-        {
-            if(strcmp(CmdTable[j].name, cmdName) == 0
-                && strlen(cmdName) == strlen(CmdTable[j].name))
-            {
-                Log_Printf("  %s: %s\n", CmdTable[j].name, CmdTable[j].desc);
-                found = 1;
-                break;
-            }
-        }
-        if(!found)
-        {
-            Log_Printf("  ERROR-不存在命令<%s>\n", cmdName);
-        }
-    }
-    return CMD_SUCCESS;
+    /* 读取 MCU UID (GD32F30x: 96bit @ 0x1FFFF7E8) */
+    uint8_t resp[1 + 1 + 1 + 12];  // 状态 + MotorID + FW版本 + UID
+    resp[0] = SP_GetStatusFlags(ctx);
+    resp[1] = motor.MotorID;
+    resp[2] = 0x10;  // FW版本 v1.0
+    memcpy(&resp[3], (const void*)0x1FFFF7E8, 12);
+
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_DISCOVERY_RESP, 0, resp, sizeof(resp));
 }
 
-const lwshell_cmd_t CmdTable[ ] = {
-    { CmdGetVer, "getVer", "获取固件版本信息" },
-    { CmdReBoot, "reBoot", "重启系统" },
-    { CmdUpdateSystemConfig, "updateConfig", "更新系统配置信息" },
-    { CmdGetVar, "getVar", "获取变量值,格式: getVar 变量名1 [变量名2 ...]" },
-    { CmdSetVar, "setVar", "设置变量值,格式: setVar 变量名1 变量值1 [变量名2 变量值2 ...]" },
-    { CmdGetInfo, "getInfo", "打印电机配置信息" },
-    { CmdListVar, "listVar", "列出所有变量信息,格式: listVars [all] [变量1 变量2 ...]" },
-    { CmdListCmd, "listCmd", "列出所有命令" },
-    { CmdCalRes, "calRes", "检测电机电阻" },
-    { CmdCalInd, "calInd", "检测电机电感" },
-    { CmdCalEnc, "calEnc", "编码器校准" },
-    { CmdCalCog, "calCog", "抗齿槽力矩校准" },
+/// @brief 处理 0x01 UID 定位写入
+static void SP_CmdUIDWrite(SP_Context_t* ctx)
+{
+    /* 格式: [var_idx(1B)] [value] [MCU_UID(12B)] */
+    if(ctx->frame_len < 14)
+    {
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
+    }
+
+    uint8_t var_idx = ctx->frame_data[0];
+
+    /* 获取变量类型确定 value 长度 */
+    if(var_idx >= SP_VAR_COUNT)
+    {
+        SP_SendNak(ctx, SP_NAK_INVALID_INDEX);
+        return;
+    }
+
+    uint8_t type_size = sp_get_type_size(ctx->var_map[var_idx].type);
+    if(type_size == 0)
+    {
+        SP_SendNak(ctx, SP_NAK_UNSUPPORTED_CMD);
+        return;
+    }
+
+    /* 计算 UID 在 frame_data 中的偏移量 */
+    uint8_t uid_offset = 1 + type_size;
+    if(ctx->frame_len < uid_offset + 12)
+    {
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
+    }
+
+    /* 对比 MCU UID */
+    if(memcmp(&ctx->frame_data[uid_offset], (const void*)0x1FFFF7E8, 12) != 0)
+        return;  // UID 不匹配，不回复
+
+    /* UID 匹配，执行单变量写入 */
+    uint8_t result = SP_WriteVariable(ctx, var_idx, &ctx->frame_data[1], type_size);
+
+    uint8_t resp[2] = { SP_GetStatusFlags(ctx), result };
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_UID_WRITE_RESP, ctx->frame_seqid, resp, 2);
+}
+
+/*------------------事件通知------------------*/
+
+/// @brief 处理 0x1F 事件通知配置
+static void SP_CmdEventCfg(SP_Context_t* ctx)
+{
+    if(ctx->frame_len < 2)
+    {
+        SP_SendNak(ctx, SP_NAK_INVALID_LEN);
+        return;
+    }
+
+    ctx->event_enabled = ctx->frame_data[0];
+    ctx->event_source_mask = ctx->frame_data[1];
+    ctx->event_sn = 0;  // 复位序列号
+
+    uint8_t resp[4] = {
+        SP_GetStatusFlags(ctx),
+        ctx->event_enabled,
+        ctx->event_source_mask,
+        0  // result=success
+    };
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_EVENT_CFG_RESP, ctx->frame_seqid, resp, 4);
+}
+
+/*------------------命令表------------------*/
+
+static const SP_CmdEntry_t sp_cmd_table[ ] = {
+    { SP_CMD_EMERGENCY_STOP, SP_CmdEmergencyStop },
+    { SP_CMD_UID_WRITE,      SP_CmdUIDWrite },
+    { SP_CMD_SAVE,           SP_CmdSave },
+    { SP_CMD_WRITE_VAR,      SP_CmdWriteVar },
+    { SP_CMD_RESET,          SP_CmdReset },
+    { SP_CMD_DISCOVERY,      SP_CmdDiscovery },
+    { SP_CMD_LONG_READ,      SP_CmdLongRead },
+    { SP_CMD_READ_VAR,       SP_CmdReadVar },
+    { SP_CMD_STREAM_CFG,     SP_CmdStreamCfg },
+    { SP_CMD_LONG_WRITE,     SP_CmdLongWrite },
+    { SP_CMD_BATCH_READ,     SP_CmdBatchRead },
+    { SP_CMD_EVENT_CFG,      SP_CmdEventCfg },
+    { SP_CMD_PING,           SP_CmdPing },
 };
-const uint8_t CmdTableSize = sizeof(CmdTable) / sizeof(lwshell_cmd_t);
+#define SP_CMD_COUNT (sizeof(sp_cmd_table) / sizeof(sp_cmd_table[0]))
 
+/*------------------注册函数------------------*/
+
+/// @brief 注册串口协议的应用层命令和变量映射表
+void SP_RegisterAppCommands(SP_Context_t* ctx)
+{
+    SP_RegisterVarMap(ctx, sp_var_map, SP_VAR_COUNT);
+    SP_RegisterCmdTable(ctx, sp_cmd_table, SP_CMD_COUNT);
+}

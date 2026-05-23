@@ -18,9 +18,7 @@
 #include "Log.h"
 #include "TaskQueue.h"
 #include "lwrb/lwrb.h"
-#include "lwpkt/lwpkt.h"
-#include "lwprintf/lwprintf.h"
-#include "lwshell/lwshell.h"
+#include "SerialProtocol.h"
 
 #define _1_DIV_3 0.33333333F    // 1/3
 #define _2_DIV_3 0.66666666F    // 2/3
@@ -54,6 +52,7 @@ MotorInfo motor = {
     .PIDInfoPosition.Ki = 0.0F,
     .IsOpenAntiCoggingFlag = 1,
     .AnticoggingCalibratedFlag = 0,
+    .Interface4PMode = 1,
     .WarningInfo = Warning_Null,
     .ErrorInfo = Error_Null,
 };
@@ -89,7 +88,6 @@ int main(void)
 {
     static int32_t temp = 0;
     static int32_t loopTimeMax[10] = { 0 };   // 主循环最长耗时(单位:us)
-    static lwpkt_t lwpkt;       // lwpkt结构体
     nvic_priority_group_set(NVIC_PRIGROUP_PRE2_SUB2);   // 设置中断分组
     TimeInit(1);    // 系统时间初始化
     SPI_Config( );  // SPI0配置
@@ -103,10 +101,8 @@ int main(void)
     CanConfig(motor.MotorID);	// CAN配置
     UsartConfig( );	// 串口初始化
     Log_Init( );  // 日志模块初始化
-    lwpkt_init(&lwpkt, &Usart1TxRingBuffer, &Usart1RxRingBuffer);   // lwpkt初始化
-    lwpkt_set_addr(&lwpkt, motor.MotorID);  // 设置lwpkt地址
-    lwshell_init( );    // lwshell初始化
-    lwshell_register_static_cmds(CmdTable, CmdTableSize);   // 注册静态命令表
+    SP_Init(&motor.sp, motor.MotorID, &Usart1RxRingBuffer, &Usart1TxRingBuffer);  // 串口协议初始化
+    SP_RegisterAppCommands(&motor.sp);  // 注册应用层命令和变量映射表
     motor.LimitCurrent = motor.MaxCurrent;	// 电流限制
     motor.AxisLimitSpeed = motor.MaxSpeed / motor.ReductionRatio;	// 速度限制
     motor.LimitSpeed = motor.MaxSpeed;	// 速度限制
@@ -143,32 +139,17 @@ int main(void)
 
         TaskScheduler( );   //任务调度
 
+        SP_StreamProcess(&motor.sp);  // 串口数据流处理
+
         loopTimeMax[3] = MAX(loopTimeMax[3], (int32_t)(GetNowTime_us( ) - timeStart));
 
-        /// @brief 处理串口接收的数据
-        uint8_t data = 0;
-        while(lwrb_read(&Usart1RxRingBuffer, &data, 1) == 1)
-        {
-            uint32_t time = GetNowTime_us( ) / 1000;   // 获取当前系统时间(ms)
-            if((time - lwpkt.last_rx_time) >= LWPKT_CFG_PROCESS_INPROG_TIMEOUT)
-            {
-                lwpkt_reset(&lwpkt);
-                lwshell_reset_buffer(NULL); // 重置shell输入缓冲区
-            }
-            lwpkt.last_rx_time = time;
-            lwpktr_t pktres = lwpkt_read_ex(&lwpkt, data); // 读取一个字节数据到lwpkt
-            if(pktres == lwpktVALID)
-            {/// 处理接收到的数据包
-                /// @todo 这里可以根据具体的应用需求来处理接收到的数据包
-            }
-            else if(lwpkt.m.state == LWPKT_STATE_START)
-            {/// 非数据包，传递给lwshell处理
-                lwshell_input_ex_2(NULL, data); // 传递一个字节数据到lwshell
-            }
-        }
+        /// @brief 处理串口接收的数据（协议帧解析与分发）
+        SP_Process(&motor.sp);
         loopTimeMax[4] = MAX(loopTimeMax[4], (int32_t)(GetNowTime_us( ) - timeStart));
 
         UsartFlushBuffer( );    // 发送串口环形缓冲区数据
+
+        SP_WatchdogCheck(&motor.sp);  // 通信看门狗检查
 
         loopTimeMax[5] = MAX(loopTimeMax[5], (int32_t)(GetNowTime_us( ) - timeStart));
 

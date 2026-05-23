@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "main.h"
 #include "PID.h"
+#include "SerialProtocol.h"
 typedef enum __MotorMode
 {
     MM_NULL = 0,	// 空模式
@@ -25,7 +26,7 @@ typedef struct __MotorInfo
     uint8_t MotorID;    // 电机ID
     uint8_t PolePairs;  // 电机极对数
     int8_t Direction;   // 电机转向
-    int8_t ReductionRatio;  // 减速比
+    int16_t ReductionRatio;  // 减速比
     MotorMode CurMode;  // 当前模式
     MotorMode NextMode; // 下一个模式
     uint32_t MAXPulse;  // PWM定时器最大计数值
@@ -84,6 +85,10 @@ typedef struct __MotorInfo
     uint32_t PulseA;    // U相PWM占空比
     uint32_t PulseB;    // V相PWM占空比
     uint32_t PulseC;    // W相PWM占空比
+
+    uint8_t Interface4PMode;    // 板载4P接口模式(0=烧录, 1=串口)
+
+    SP_Context_t sp;			// 串口协议上下文
 }MotorInfo;
 
 void OpenPWM(void); //开启PWM

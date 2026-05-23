@@ -1,8 +1,8 @@
 #ifndef __COMMAND_H
 #define __COMMAND_H
 
-#include "lwshell/lwshell.h"
 #include "gd32f30x_can.h"
+#include "SerialProtocol.h"
 
 typedef enum __DataIndex
 {
@@ -28,7 +28,7 @@ typedef enum __DataIndex
     DataIndex_HeartbeatCycle,
 }DataIndex;
 
-typedef enum __CanCommand   // (0x00 - 0x1F)
+typedef enum __CanCommand
 {
     CanCommand_Hearbeat = 0x00, // 心跳
     CanCommand_setMotorMode,    // 设置电机模式
@@ -45,10 +45,10 @@ typedef enum __CanCommand   // (0x00 - 0x1F)
     CanCommand_returnData = 0x1F,   // 返回数据
 }CanCommand;
 
-extern const uint8_t CmdTableSize;
-extern const lwshell_cmd_t CmdTable[ ];
+void canSendHeartbeatFrame(void);
+void CanCommandAnalyze(can_receive_message_struct* msg);
 
-void canSendHeartbeatFrame(void);   // 发送心跳帧
-void CanCommandAnalyze(can_receive_message_struct* msg);    // can命令解析
+/// @brief 注册串口协议的应用层命令和变量映射表
+void SP_RegisterAppCommands(SP_Context_t* ctx);
 
-#endif // __COMMAND_H
+#endif /* __COMMAND_H */

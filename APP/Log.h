@@ -2,7 +2,6 @@
 #define __LOG_H
 
 #include <stdint.h>
-#include "lwprintf/lwprintf.h"
 #include "Printf.h"
 
 /// @brief 日志等级
@@ -70,6 +69,7 @@ _Static_assert(sizeof(LogIndex) == sizeof(uint8_t), "LogIndex size error");
 void Log_Init(void);
 void Log_Update(void);
 void _Log_Write(const LogIndex log);
+void Log_Read(uint8_t* buffer, uint8_t length);
 #else
 static inline void Log_Init(void) { }
 static inline void Log_Update(void) { }
