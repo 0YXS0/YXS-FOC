@@ -283,7 +283,7 @@ static uint8_t spv_read_logs(const SP_Context_t* ctx, const void* addr, uint8_t 
     (void)ctx; (void)addr; (void)type;
     uint8_t len = (uint8_t)*out_len;
     if(len == 0) len = 255;	// 默认读取全部可用日志
-    Log_Read(out, len);
+    Log_Read((uint16_t*)out, len);
     *out_len = len;
     return 1;
 }

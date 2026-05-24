@@ -1,163 +1,296 @@
 #include "Log.h"
-#include <cmsis_compiler.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdatomic.h>
 #include "Flash.h"
 
-#if __LOG_PRINTF_ENABLE == 1
-volatile uint8_t _Log_Printf_EnableFlag_ = 1;  // 允许日志打印
-#endif
-
 #if __LOG_LEVEL > 0
 
-#define __I volatile const
-#define __IO volatile
-
-#define Log_Flash_Unlock( ) FMCUnlock( )
-#define Log_Flash_Lock( ) FMCLock( )
-#define Log_Flash_ErasePage(addr) FMCErasePage(addr)
-#define Log_Flash_WriteHalfWord(addr, log) FMCWriteHalfWord(addr, log)
-#define Log_Flash_ClearFlag( ) FMCClearFlag( )
+#if __LOG_ATOMIC_ENABLE == 1
+#define ATOMIC_LOAD(var) atomic_load_explicit(&(var), __ATOMIC_SEQ_CST)
+#define ATOMIC_STORE(var, val) atomic_store_explicit(&(var), (val), __ATOMIC_SEQ_CST)
+#define ATOMIC_ADD(var, val) atomic_fetch_add_explicit(&(var), (val), __ATOMIC_SEQ_CST)
+#define ATOMIC_COMPARE_WEAK(var, expected, desired) atomic_compare_exchange_weak_explicit(&(var), (expected), (desired), __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
+#else
+#define ATOMIC_LOAD(var) (var)
+#define ATOMIC_STORE(var, val) do { (var) = (val); } while(0)
+#define ATOMIC_ADD(var, val) do { (var) += (val); } while(0)
+#define ATOMIC_COMPARE_WEAK(var, expected, desired) ((var) == *(expected) ? ((var) = (desired), 1) : (*(expected) = (var), 0))
+#endif
 
 /// @brief 日志数据页起始地址
-#define LOG_FLASH_START_ADDR ((uint32_t)(0x0803A000))
+#define LOG_FLASH_START_ADDR ((uintptr_t)(0x0803A000))
 /// @brief 日志数据页大小(单位：字节)
 #define LOG_FLASH_PAGE_SIZE  ((uint16_t)FLASH_BANK0_PAGE_SIZE)
 /// @brief 日志数据页数量
 #define LOG_FLASH_PAGE_NUM   ((uint8_t)(2))
 /// @brief 日志数据页结束地址
-#define LOG_FLASH_END_ADDR   ((uint32_t)(LOG_FLASH_START_ADDR + LOG_FLASH_PAGE_NUM *  LOG_FLASH_PAGE_SIZE - 1))
-/// @brief 日志缓冲区大小(单位：字节)
-#define LOG_BUFFER_SIZE ((uint8_t)(0x20))
+#define LOG_FLASH_END_ADDR   ((uintptr_t)(LOG_FLASH_START_ADDR + LOG_FLASH_PAGE_NUM *  LOG_FLASH_PAGE_SIZE - 1))
+/// @brief 日志缓冲区大小（槽位数，每槽位 2 字节）
+#define LOG_BUFFER_SIZE ((uint8_t)(1 << 5))
+#define LOG_BUFFER_MASK (LOG_BUFFER_SIZE - 1)
 
-static struct _LogInfo
+typedef union _Log_t
 {
-    uint8_t pageIndex;  // 数据页偏移
-    uint16_t pageOffset;    // 缓冲区在页内的偏移
-    atomic_uchar bufferIndex;    // 当前使用的缓冲区索引
-    atomic_uchar bufferOffset;  // 缓冲区内日志长度
-    LogIndex buffer[2][LOG_BUFFER_SIZE];    // 日志缓冲区
-} logInfo = { 0 };
+    uint16_t us;
+    struct member
+    {
+        LogIndex_t logIndex : 8;
+        uint8_t res : 3;    // 保留位，当前未使用，默认值为全1
+        uint8_t level : 2;
+        LogParamType_t paramType : 3;
+    } m;
+} Log_t;
+_Static_assert(sizeof(Log_t) == sizeof(uint16_t), "Log_t size mismatch");
 
-/// @brief 静态断言,确保日志参数合法
-_Static_assert(LOG_FLASH_START_ADDR < LOG_FLASH_END_ADDR, "LOG_FLASH_START_ADDR must be less than LOG_FLASH_END_ADDR");
-_Static_assert(LOG_FLASH_PAGE_SIZE > 0 && LOG_FLASH_PAGE_SIZE < UINT16_MAX, "LOG_FLASH_PAGE_SIZE must be between 1 and 65536");
-_Static_assert(LOG_FLASH_PAGE_NUM > 0 && LOG_FLASH_PAGE_NUM < UINT8_MAX, "LOG_DATA_PAGE_NUM must be less than 256");
-_Static_assert(LOG_FLASH_END_ADDR > LOG_FLASH_START_ADDR, "LOG_FLASH_END_ADDR must be greater than LOG_FLASH_START_ADDR");
-_Static_assert(LOG_BUFFER_SIZE > 0 && LOG_BUFFER_SIZE < UINT8_MAX, "LOG_BUFFER_SIZE must be less than 256");
-_Static_assert(sizeof(logInfo.buffer[0]) == LOG_BUFFER_SIZE, "Log Buffer size error");
-_Static_assert(sizeof(logInfo.buffer[0]) <= LOG_FLASH_PAGE_SIZE, "Log Buffer size is too large");
-_Static_assert(sizeof(logInfo.buffer[0]) % 2 == 0, "Log Buffer size must be even");
+struct _LogBuffer_t
+{
+    uint8_t pageIndex;          // 当前写入的页索引
+    atomic_uchar startIndex; // 环形缓冲区起始索引
+    atomic_uchar endIndex;   // 环形缓冲区结束索引
+    uint16_t pageOffset;        // 当前写入页的位置（字节偏移）
+    Log_t buffer[LOG_BUFFER_SIZE];
+};
+static struct _LogBuffer_t _logBuffer = { 0 };
 
-/// @brief 日志模块初始化
+_Static_assert(LOG_BUFFER_SIZE <= 128, "Log buffer size must be <= 128 for unambiguous index arithmetic");
+_Static_assert(LOG_BUFFER_SIZE >= 3, "Log buffer size must be >= 3 for multi-slot parameter writes");
+_Static_assert(sizeof(_logBuffer.buffer) == (LOG_BUFFER_SIZE * sizeof(Log_t)), "Log buffer size mismatch");
+_Static_assert((LOG_BUFFER_SIZE& (LOG_BUFFER_SIZE - 1)) == 0, "Log buffer size must be power of 2");
+_Static_assert(LOG_BUFFER_SIZE <= UINT8_MAX, "Log buffer size too large");
+_Static_assert(LOG_FLASH_PAGE_SIZE < UINT16_MAX, "Log flash page size too large");
+_Static_assert(LOG_FLASH_PAGE_NUM > 0, "Log flash page num must be greater than 0");
+_Static_assert(LOG_FLASH_PAGE_NUM < UINT8_MAX, "Log flash page num too large");
+_Static_assert(LOG_FLASH_START_ADDR < LOG_FLASH_END_ADDR, "Log flash address range invalid");
+
+static uint8_t getBufferUsedSize(void)
+{
+    uint8_t start = ATOMIC_LOAD(_logBuffer.startIndex);
+    uint8_t end = ATOMIC_LOAD(_logBuffer.endIndex);
+    return (uint8_t)(end - start);
+}
+
+/// @brief 初始化日志模块
 void Log_Init(void)
 {
-    logInfo.pageIndex = 0;
-    logInfo.pageOffset = 0;
-    logInfo.bufferIndex = 0;
-    atomic_store_explicit(&logInfo.bufferOffset, 0, memory_order_relaxed);
-    memset(logInfo.buffer, _LogIndex_None, sizeof(logInfo.buffer));
+    _logBuffer.pageIndex = 0;
+    _logBuffer.pageOffset = 0;
+    ATOMIC_STORE(_logBuffer.startIndex, 0);
+    ATOMIC_STORE(_logBuffer.endIndex, 0);
+    memset(_logBuffer.buffer, _LogIndex_None, sizeof(_logBuffer.buffer));
+
+    uint8_t found = 0;
     for(uint8_t i = 0; i < LOG_FLASH_PAGE_NUM; i++)
     {
-        // 计算当前页开始地址
-        const uintptr_t addr = LOG_FLASH_START_ADDR + i * LOG_FLASH_PAGE_SIZE;
-        // 读取当前页最后一个字节数据
-        uint16_t data = *((__I uint16_t*)(addr + LOG_FLASH_PAGE_SIZE - 2));
-        if(data == 0xFFFF)
-        {/// 当前页未满,找到日志写入位置
-            for(uint16_t j = 0; j < LOG_FLASH_PAGE_SIZE; j += 2)
+        // 检查页尾（最后两个字节）是否为 0xFFFF，若不是则表示页已写满
+        uint16_t tail = *(volatile const uint16_t*)(LOG_FLASH_START_ADDR + (i + 1) * LOG_FLASH_PAGE_SIZE - 2);
+        if(tail != 0xFFFF)
+            continue;   // 本页已满，检查下一页
+
+        // 页尾为空，在本页中查找第一个空闲位置
+        for(uint16_t j = 0; j < LOG_FLASH_PAGE_SIZE; j += 2)
+        {
+            uint16_t data = *(volatile const uint16_t*)(LOG_FLASH_START_ADDR + i * LOG_FLASH_PAGE_SIZE + j);
+            if(data == 0xFFFF)
             {
-                // 读取当前页偏移数据
-                data = *((__I uint16_t*)(addr + j));
-                if(data == 0xFFFF)
-                {// 找到第一个无效日志索引位置
-                    logInfo.pageIndex = i;
-                    logInfo.pageOffset = j;
-                    return;
-                }
+                _logBuffer.pageIndex = i;
+                _logBuffer.pageOffset = j;
+                found = 1;
+                break;
             }
         }
+        if(found)
+            break;
+    }
+
+    // 若所有页都已写满，则回绕到第一页，擦除并从头开始
+    if(!found)
+    {
+        _logBuffer.pageIndex = 0;
+        _logBuffer.pageOffset = 0;
+        FMCUnlock( );
+        FMCClearFlag( );
+        FMCErasePage(LOG_FLASH_START_ADDR);
+        FMCClearFlag( );
+        FMCLock( );
     }
 }
 
-/// @brief 日志数据更新到Flash
-/// @param isForceWrite 强制写入标志,为1时强制写入,为0时按正常条件写入
-void Log_Update(void)
+/// @brief 将缓冲区日志写入Flash
+/// @param IsForcedFlush 是否强制刷新(!0：强制刷新; 0：非强制刷新)
+/// @return 实际成功写入 Flash 的槽位数（0 表示无数据、未达刷新阈值或写入失败）
+/// @note 非强制刷新时，只有当缓冲区日志超过2/3时才会写入Flash
+/// @attention 仅限主循环调用，不可在中断上下文中使用（Flash 操作非重入，且与 Log_Read 共享 pageIndex/pageOffset）
+uint8_t Log_Flush(uint8_t IsForcedFlush)
 {
-    const uint8_t bufferIndex = atomic_fetch_xor_explicit(&logInfo.bufferIndex, 0x01, memory_order_acq_rel);
-    const uint8_t offset = atomic_exchange_explicit(&logInfo.bufferOffset, 0, memory_order_acq_rel);
-    uint8_t* const buffer = logInfo.buffer[bufferIndex];
+    uint8_t needWriteLen = getBufferUsedSize( );
+    uint8_t flushedCount = 0;
+    /// @note 刷新条件：非强制刷新时，只有当缓冲区日志超过2/3时才会写入Flash；强制刷新时，只要有日志就写入Flash
+    if((!IsForcedFlush && needWriteLen < (LOG_BUFFER_SIZE * 2 / 3)) || needWriteLen == 0)
+        return 0;
 
-    Log_Flash_Unlock( );
-    Log_Flash_ClearFlag( );
-    for(uint8_t i = 0; i < offset;)
+    FMCUnlock( );
+    FMCClearFlag( );
+
+    for(uint8_t i = 0; i < needWriteLen; )
     {
-        if(logInfo.pageOffset < LOG_FLASH_PAGE_SIZE)
+        if(_logBuffer.pageOffset < LOG_FLASH_PAGE_SIZE)
         {
-            uintptr_t addr = LOG_FLASH_START_ADDR + logInfo.pageIndex * LOG_FLASH_PAGE_SIZE + logInfo.pageOffset;
-            uint16_t log = buffer[i + 1] << 8 | buffer[i];
-            if(Log_Flash_WriteHalfWord(addr, log)) { i += 2; }
-            else { Log_Flash_WriteHalfWord(addr, 0x0000); } // 写入失败,填充0x0000,并跳过
-            logInfo.pageOffset += 2;
+            uint8_t index = ATOMIC_LOAD(_logBuffer.startIndex);
+            if(index == ATOMIC_LOAD(_logBuffer.endIndex)) break;  // 缓冲区已空，无需继续
+            Log_t log = _logBuffer.buffer[index & LOG_BUFFER_MASK];
+            uintptr_t addr = LOG_FLASH_START_ADDR + _logBuffer.pageIndex * LOG_FLASH_PAGE_SIZE + _logBuffer.pageOffset;
+
+            if(FMCWriteHalfWord(addr, log.us))
+            {
+                _logBuffer.pageOffset += sizeof(Log_t);
+                ATOMIC_STORE(_logBuffer.startIndex, index + 1);
+                i += 1;
+                flushedCount++;
+            }
+            else
+            {
+                // 写入失败，跳过当前地址，避免死循环重试坏块
+                FMCWriteHalfWord(addr, 0x0000); // 标记为无效日志
+                _logBuffer.pageOffset += sizeof(Log_t);
+                break;
+            }
         }
         else
         {
-            uint8_t pageIndex = (logInfo.pageIndex + 1) % LOG_FLASH_PAGE_NUM;
-            uintptr_t addr = LOG_FLASH_START_ADDR + pageIndex * LOG_FLASH_PAGE_SIZE;
-            if(Log_Flash_ErasePage(addr))
-            {/// 擦除下一页成功,更新日志信息
-                logInfo.pageIndex = pageIndex;
-                logInfo.pageOffset = 0;
+            // 当前页写满，擦除下一页（环形）
+            uint8_t nextPage = (_logBuffer.pageIndex + 1) % LOG_FLASH_PAGE_NUM;
+            uintptr_t eraseAddr = LOG_FLASH_START_ADDR + nextPage * LOG_FLASH_PAGE_SIZE;
+
+            if(FMCErasePage(eraseAddr))
+            {
+                _logBuffer.pageOffset = 0;
+                _logBuffer.pageIndex = nextPage;
             }
             else
-            {/// 擦除失败,停止写入
+            {
                 break;
             }
         }
     }
-    Log_Flash_ClearFlag( );
-    Log_Flash_Lock( );
-    memset(buffer, _LogIndex_None, LOG_BUFFER_SIZE);    // 清空缓冲区
+
+    FMCClearFlag( );
+    FMCLock( );
+    return flushedCount;
 }
 
-/// @brief 日志记录函数
-/// @param log 日志索引
-/// @note 不应该直接调用下列函数,而应该使用对应宏定义Log_Error/Log_Warn/Log_Info/Log_Debug
-void _Log_Write(const LogIndex log)
+/// @brief 写入日志（内部函数）
+/// @note 不应直接调用此函数，请使用 Log_Debug/Log_Info/Log_Warn/Log_Error 及对应的 WithParam 宏
+/// @param logIndex 日志索引
+/// @param level 日志等级
+/// @param paramAddr 参数地址
+/// @param paramType 参数类型
+void _Log_Write(LogIndex_t logIndex, LogLevel_t level, const void* paramAddr, LogParamType_t paramType)
 {
-    uint16_t offset = atomic_fetch_add_explicit(&logInfo.bufferOffset, 1, memory_order_acq_rel);
-    uint8_t index = (offset >> 8) & 0x01;
-    offset &= 0xFF;
-    if(offset >= LOG_BUFFER_SIZE) return;   // 日志缓冲区已满
-    logInfo.buffer[index][offset] = log;
-}
-
-/// @brief 读取日志数据
-/// @param buffer 输出日志数据缓冲区
-/// @param length 读取日志数据长度(单位：字节)
-void Log_Read(uint8_t* buffer, uint8_t length)
-{
-    const uint8_t bufferIndex = (logInfo.bufferOffset >> 8) & 0x01;
-    const uint8_t offset = logInfo.bufferOffset & 0xFF;
-    if(buffer != NULL && length > 0)
+    Log_t log = { .m.level = level, .m.res = 0x7, .m.logIndex = logIndex, .m.paramType = paramType };
+    uint8_t index = 0, newIndex = 0, startIndex = 0;
+    switch(paramType)
     {
-        uintptr_t addr = (LOG_FLASH_START_ADDR + logInfo.pageIndex * LOG_FLASH_PAGE_SIZE + logInfo.pageOffset - 1);
-        for(uint8_t i = 1; i <= length; i++)
+    case LogParamType_None:
+        do
         {
-            if(i <= offset)
-            {
-                buffer[length - i] = logInfo.buffer[bufferIndex][offset - i];
-            }
-            else
-            {
-                if(addr >= LOG_FLASH_START_ADDR)
-                    buffer[length - i] = *((__I uint8_t*)(addr--));
-                else
-                    addr = LOG_FLASH_END_ADDR;
-            }
-        }
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) >= LOG_BUFFER_SIZE) return;
+            newIndex = index + 1;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        break;
+
+    case LogParamType_Uint8:
+        if(paramAddr == NULL) break;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
+            newIndex = index + 2;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(uint8_t*)paramAddr;
+        break;
+
+    case LogParamType_Int8:
+        if(paramAddr == NULL) break;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
+            newIndex = index + 2;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(int8_t*)paramAddr;
+        break;
+
+    case LogParamType_Uint16:
+    case LogParamType_Int16:
+        if(paramAddr == NULL) break;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
+            newIndex = index + 2;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(uint16_t*)paramAddr;
+        break;
+
+    case LogParamType_Uint32:
+    case LogParamType_Int32:
+    case LogParamType_Float:
+        if(paramAddr == NULL) break;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 3) return;
+            newIndex = index + 3;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        memcpy(&_logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK], paramAddr, 4);
+        break;
+
+    default:
+        break;
     }
+}
+
+/// @brief 从 Flash 读取最近 maxLen 个槽位（最新数据在 buffer 低地址）
+/// @param buffer 输出缓冲区（uint16_t 数组，每个元素存储一个 2 字节槽位）
+/// @param maxLen 最多读取的槽位数
+/// @return 实际读取的槽位数
+/// @note 读取时只会从 Flash 中获取日志数据，不会读、改缓冲区状态
+/// @attention 仅限主循环调用，不可在中断上下文中使用（与 Log_Flush 共享 pageIndex/pageOffset）
+uint8_t Log_Read(uint16_t* buffer, uint8_t maxLen)
+{
+    if(buffer == NULL || maxLen == 0)
+        return 0;
+
+    uint16_t* flashPtr = (uint16_t*)(LOG_FLASH_START_ADDR + _logBuffer.pageIndex * LOG_FLASH_PAGE_SIZE + _logBuffer.pageOffset) - 1;
+    uint8_t count = 0;
+
+    for(uint8_t i = 0; i < maxLen; i++)
+    {
+        // 从 Flash 读取更旧的日志
+        if(flashPtr < (uint16_t*)LOG_FLASH_START_ADDR)
+        {
+            // 越界，跳到最后一页末尾
+            flashPtr = (uint16_t*)(LOG_FLASH_END_ADDR - 1);
+        }
+        uint16_t data = *flashPtr;
+        if(data == 0xFFFF) break;  // 读到空数据，后续都是空白
+        buffer[i] = data;
+        flashPtr--;
+        count++;
+    }
+    return count;
 }
 
 #endif  // __LOG_LEVEL > 0
