@@ -12,7 +12,7 @@
 /// @brief 日志等级枚举
 typedef enum _LogLevel
 {
-    LogLevel_Error = 0,     // 错误
+    LogLevel_Error = 0, // 错误
     LogLevel_Warn,      // 警告
     LogLevel_Info,      // 信息
     LogLevel_Debug,     // 调试

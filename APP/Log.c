@@ -9,12 +9,10 @@
 #if __LOG_ATOMIC_ENABLE == 1
 #define ATOMIC_LOAD(var) atomic_load_explicit(&(var), __ATOMIC_SEQ_CST)
 #define ATOMIC_STORE(var, val) atomic_store_explicit(&(var), (val), __ATOMIC_SEQ_CST)
-#define ATOMIC_ADD(var, val) atomic_fetch_add_explicit(&(var), (val), __ATOMIC_SEQ_CST)
 #define ATOMIC_COMPARE_WEAK(var, expected, desired) atomic_compare_exchange_weak_explicit(&(var), (expected), (desired), __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #else
 #define ATOMIC_LOAD(var) (var)
 #define ATOMIC_STORE(var, val) do { (var) = (val); } while(0)
-#define ATOMIC_ADD(var, val) do { (var) += (val); } while(0)
 #define ATOMIC_COMPARE_WEAK(var, expected, desired) ((var) == *(expected) ? ((var) = (desired), 1) : (*(expected) = (var), 0))
 #endif
 
@@ -46,9 +44,9 @@ _Static_assert(sizeof(Log_t) == sizeof(uint16_t), "Log_t size mismatch");
 struct _LogBuffer_t
 {
     uint8_t pageIndex;          // 当前写入的页索引
+    uint16_t pageOffset;        // 当前写入页的位置（字节偏移）
     atomic_uchar startIndex; // 环形缓冲区起始索引
     atomic_uchar endIndex;   // 环形缓冲区结束索引
-    uint16_t pageOffset;        // 当前写入页的位置（字节偏移）
     Log_t buffer[LOG_BUFFER_SIZE];
 };
 static struct _LogBuffer_t _logBuffer = { 0 };
@@ -57,7 +55,6 @@ _Static_assert(LOG_BUFFER_SIZE <= 128, "Log buffer size must be <= 128 for unamb
 _Static_assert(LOG_BUFFER_SIZE >= 3, "Log buffer size must be >= 3 for multi-slot parameter writes");
 _Static_assert(sizeof(_logBuffer.buffer) == (LOG_BUFFER_SIZE * sizeof(Log_t)), "Log buffer size mismatch");
 _Static_assert((LOG_BUFFER_SIZE& (LOG_BUFFER_SIZE - 1)) == 0, "Log buffer size must be power of 2");
-_Static_assert(LOG_BUFFER_SIZE <= UINT8_MAX, "Log buffer size too large");
 _Static_assert(LOG_FLASH_PAGE_SIZE < UINT16_MAX, "Log flash page size too large");
 _Static_assert(LOG_FLASH_PAGE_NUM > 0, "Log flash page num must be greater than 0");
 _Static_assert(LOG_FLASH_PAGE_NUM < UINT8_MAX, "Log flash page num too large");
@@ -68,6 +65,118 @@ static uint8_t getBufferUsedSize(void)
     uint8_t start = ATOMIC_LOAD(_logBuffer.startIndex);
     uint8_t end = ATOMIC_LOAD(_logBuffer.endIndex);
     return (uint8_t)(end - start);
+}
+
+/// @brief 写入日志（内部函数）
+/// @note 不应直接调用此函数，请使用 Log_Debug/Log_Info/Log_Warn/Log_Error 及对应的 WithParam 宏
+/// @param logIndex 日志索引
+/// @param level 日志等级
+/// @param paramAddr 参数地址
+/// @param paramType 参数类型
+void _Log_Write(LogIndex_t logIndex, LogLevel_t level, const void* paramAddr, LogParamType_t paramType)
+{
+    Log_t log = { .m.level = level, .m.res = 0x7, .m.logIndex = logIndex, .m.paramType = paramType };
+    uint8_t index, startIndex;
+
+    switch(paramType)
+    {
+    case LogParamType_None:
+#if __LOG_ATOMIC_ENABLE == 1
+    {
+        uint8_t newIndex;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) >= LOG_BUFFER_SIZE) return;
+            newIndex = index + 1;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+    }
+#else
+        index = _logBuffer.endIndex;
+        startIndex = _logBuffer.startIndex;
+        if((uint8_t)(index - startIndex) >= LOG_BUFFER_SIZE) return;
+        _logBuffer.endIndex = index + 1;
+#endif
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        break;
+
+    case LogParamType_Uint8:
+    case LogParamType_Int8:
+        if(paramAddr == NULL) break;
+#if __LOG_ATOMIC_ENABLE == 1
+    {
+        uint8_t newIndex;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
+            newIndex = index + 2;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+    }
+#else
+        index = _logBuffer.endIndex;
+        startIndex = _logBuffer.startIndex;
+        if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
+        _logBuffer.endIndex = index + 2;
+#endif
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(uint8_t*)paramAddr;
+        break;
+
+    case LogParamType_Uint16:
+    case LogParamType_Int16:
+        if(paramAddr == NULL) break;
+#if __LOG_ATOMIC_ENABLE == 1
+    {
+        uint8_t newIndex;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
+            newIndex = index + 2;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+    }
+#else
+        index = _logBuffer.endIndex;
+        startIndex = _logBuffer.startIndex;
+        if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
+        _logBuffer.endIndex = index + 2;
+#endif
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(uint16_t*)paramAddr;
+        break;
+
+    case LogParamType_Uint32:
+    case LogParamType_Int32:
+    case LogParamType_Float:
+        if(paramAddr == NULL) break;
+#if __LOG_ATOMIC_ENABLE == 1
+    {
+        uint8_t newIndex;
+        do
+        {
+            index = ATOMIC_LOAD(_logBuffer.endIndex);
+            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
+            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 3) return;
+            newIndex = index + 3;
+        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
+    }
+#else
+        index = _logBuffer.endIndex;
+        startIndex = _logBuffer.startIndex;
+        if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 3) return;
+        _logBuffer.endIndex = index + 3;
+#endif
+        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
+        memcpy(&_logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK], paramAddr, 4);
+        break;
+
+    default:
+        break;
+    }
 }
 
 /// @brief 初始化日志模块
@@ -177,89 +286,6 @@ uint8_t Log_Flush(uint8_t IsForcedFlush)
     FMCClearFlag( );
     FMCLock( );
     return flushedCount;
-}
-
-/// @brief 写入日志（内部函数）
-/// @note 不应直接调用此函数，请使用 Log_Debug/Log_Info/Log_Warn/Log_Error 及对应的 WithParam 宏
-/// @param logIndex 日志索引
-/// @param level 日志等级
-/// @param paramAddr 参数地址
-/// @param paramType 参数类型
-void _Log_Write(LogIndex_t logIndex, LogLevel_t level, const void* paramAddr, LogParamType_t paramType)
-{
-    Log_t log = { .m.level = level, .m.res = 0x7, .m.logIndex = logIndex, .m.paramType = paramType };
-    uint8_t index = 0, newIndex = 0, startIndex = 0;
-    switch(paramType)
-    {
-    case LogParamType_None:
-        do
-        {
-            index = ATOMIC_LOAD(_logBuffer.endIndex);
-            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
-            if((uint8_t)(index - startIndex) >= LOG_BUFFER_SIZE) return;
-            newIndex = index + 1;
-        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
-        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
-        break;
-
-    case LogParamType_Uint8:
-        if(paramAddr == NULL) break;
-        do
-        {
-            index = ATOMIC_LOAD(_logBuffer.endIndex);
-            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
-            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
-            newIndex = index + 2;
-        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
-        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
-        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(uint8_t*)paramAddr;
-        break;
-
-    case LogParamType_Int8:
-        if(paramAddr == NULL) break;
-        do
-        {
-            index = ATOMIC_LOAD(_logBuffer.endIndex);
-            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
-            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
-            newIndex = index + 2;
-        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
-        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
-        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(int8_t*)paramAddr;
-        break;
-
-    case LogParamType_Uint16:
-    case LogParamType_Int16:
-        if(paramAddr == NULL) break;
-        do
-        {
-            index = ATOMIC_LOAD(_logBuffer.endIndex);
-            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
-            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 2) return;
-            newIndex = index + 2;
-        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
-        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
-        _logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK].us = *(uint16_t*)paramAddr;
-        break;
-
-    case LogParamType_Uint32:
-    case LogParamType_Int32:
-    case LogParamType_Float:
-        if(paramAddr == NULL) break;
-        do
-        {
-            index = ATOMIC_LOAD(_logBuffer.endIndex);
-            startIndex = ATOMIC_LOAD(_logBuffer.startIndex);
-            if((uint8_t)(index - startIndex) > LOG_BUFFER_SIZE - 3) return;
-            newIndex = index + 3;
-        } while(ATOMIC_COMPARE_WEAK(_logBuffer.endIndex, &index, newIndex));
-        _logBuffer.buffer[index & LOG_BUFFER_MASK] = log;
-        memcpy(&_logBuffer.buffer[(index + 1) & LOG_BUFFER_MASK], paramAddr, 4);
-        break;
-
-    default:
-        break;
-    }
 }
 
 /// @brief 从 Flash 读取最近 maxLen 个槽位（最新数据在 buffer 低地址）
