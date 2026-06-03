@@ -1,7 +1,7 @@
 #include "CRC8.h"
 
 /* CRC-8 查表 (poly 0x07, init 0x00, no reflect) */
-static const uint8_t crc8_table[256] = {
+const uint8_t crc8_table[256] = {
     0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15,
     0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D,
     0x70, 0x77, 0x7E, 0x79, 0x6C, 0x6B, 0x62, 0x65,
@@ -45,8 +45,10 @@ uint8_t CRC8_Calculate(const uint8_t* data, uint32_t len)
     return crc;
 }
 
-/// @brief 增量计算单字节 CRC-8
-uint8_t CRC8_CalculateByte(uint8_t crc, uint8_t data)
+/// @brief 增量计算多字节 CRC-8
+uint8_t CRC8_CalculateContinue(uint8_t crc, const uint8_t* data, uint32_t len)
 {
-    return crc8_table[crc ^ data];
+    for(uint32_t i = 0; i < len; i++)
+        crc = crc8_table[crc ^ data[i]];
+    return crc;
 }

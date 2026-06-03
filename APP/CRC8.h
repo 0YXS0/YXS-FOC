@@ -10,9 +10,12 @@
 uint8_t CRC8_Calculate(const uint8_t* data, uint32_t len);
 
 /// @brief 增量计算单字节 CRC-8
-/// @param crc 当前 CRC 值
-/// @param data 新数据字节
-/// @return 更新后的 CRC 值
-uint8_t CRC8_CalculateByte(uint8_t crc, uint8_t data);
+static inline uint8_t CRC8_CalculateByte(uint8_t crc, uint8_t data)
+{
+    extern const uint8_t crc8_table[256];
+    return crc8_table[crc ^ data];
+}
+/// @brief 增量计算多字节 CRC-8 (等价于逐字节调用 CalculateByte)
+uint8_t CRC8_CalculateContinue(uint8_t crc, const uint8_t* data, uint32_t len);
 
 #endif /* __CRC8_H */

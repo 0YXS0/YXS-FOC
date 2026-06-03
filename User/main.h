@@ -75,7 +75,7 @@ typedef struct
     float Inductance;   //电机电感
     int32_t EncoderOffset;  //编码器偏置
     uint8_t MotorMode;	//电机模式
-    int8_t ReductionRatio;  // 电机减速箱减速比
+    int16_t ReductionRatio;  // 电机减速箱减速比
     uint8_t IsOpenAntiCoggingFlag;	//是否开启抗齿槽力矩
     uint8_t AnticoggingCalibratedFlag;	//抗齿槽力矩校准标志(1:已校准,0:未校准)
     float MaxCurrent;	//最大电流
