@@ -239,21 +239,25 @@ static uint8_t spv_read_error(const void* addr, uint8_t type, uint8_t* out, uint
 
 static uint8_t spv_read_sysconfig(const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
 {
-    (void)addr; (void)type;
-    const uint8_t* src = (const uint8_t*)(SYSTEM_CONFIG_INFO_ADDR);
-    *out_len = sizeof(SystemConfigInfo);
-    memcpy(out, src, *out_len);
+    (void)type;
+    if(*out_len == 0) { *out_len = sizeof(SystemConfigInfo); return 0; }
+    const uint8_t* src = (const uint8_t*)addr;  // addr = FLASH_BASE + offset
+    uint16_t len = *out_len;
+    if((uint32_t)(src - (const uint8_t*)SYSTEM_CONFIG_INFO_ADDR) + len > sizeof(SystemConfigInfo))
+        len = sizeof(SystemConfigInfo) - (uint16_t)(src - (const uint8_t*)SYSTEM_CONFIG_INFO_ADDR);
+    memcpy(out, src, len);
+    *out_len = len;
     return 0;
 }
 
 static uint8_t spv_read_logs(const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
 {
     (void)addr; (void)type;
-    uint8_t len = (uint8_t)*out_len;
-    if(len == 0) return SP_NAK_INVALID_LEN;
-    if(len > 128) len = 128; // 限制最大读取长度
-    Log_Read((uint16_t*)out, len);
-    *out_len = len;
+    uint8_t max_entries = (uint8_t)*out_len;
+    if(max_entries == 0) { *out_len = 256; return 0; }  // 查询: 最多256条(512B)
+    if(max_entries > 128) max_entries = 128;
+    uint8_t count = Log_Read((uint16_t*)out, max_entries);
+    *out_len = count * 2;  // 每条日志 2B
     return 0;
 }
 
@@ -338,15 +342,18 @@ static const SP_VarInfo_t sp_var_map[ ] = {
 
 /*------------------命令处理函数------------------*/
 
+/** @brief 通过 ctx->var_base 获取父 MotorInfo 指针 */
+#define SP_PARENT(ctx) ((MotorInfo*)((ctx)->var_base))
+
 /// @brief 处理 0x00 紧急停止
 static void SP_CmdEmergencyStop(SP_Context_t* ctx)
 {
     if(ctx->frame_len < 4) return;
     uint32_t magic = *(uint32_t*)ctx->frame_data;
-    if(magic != 0x53544F50) return;    // 校验魔数 "STOP"
+    if(magic != 0x53544F50) return;
 
     ClosePWM( );
-    motor.NextMode = MM_NULL;
+    SP_PARENT(ctx)->NextMode = MM_NULL;
 }
 
 /// @brief 处理 0x03 保存配置
@@ -354,37 +361,36 @@ static void SP_CmdSave(SP_Context_t* ctx)
 {
     uint8_t resp[2];
     uint8_t result = 0;
+    MotorInfo* m = SP_PARENT(ctx);
 
     ClosePWM( );
-    motor.TargetCurrent = 0.0f;
+    m->TargetCurrent = 0.0f;
 
-    /* 直接在 Flash 写入缓冲区中构造 SystemConfigInfo */
     uint8_t buf[sizeof(SystemConfigInfo) + 1];
-    buf[0] = 0;  /* CONFIG_CHANGED_FLAG: 0=有效配置 */
+    buf[0] = 0;
     SystemConfigInfo* info = (SystemConfigInfo*)&buf[1];
-    info->MotorID = motor.MotorID;
-    info->PolePairs = motor.PolePairs;
-    info->Direction = motor.Direction;
-    info->Resistance = motor.Resistance;
-    info->Inductance = motor.Inductance;
-    info->MotorMode = motor.CurMode;
-    info->ReductionRatio = motor.ReductionRatio;
+    info->MotorID = m->MotorID;
+    info->PolePairs = m->PolePairs;
+    info->Direction = m->Direction;
+    info->Resistance = m->Resistance;
+    info->Inductance = m->Inductance;
+    info->MotorMode = m->CurMode;
+    info->ReductionRatio = m->ReductionRatio;
     info->EncoderOffset = Encoder.OffsetCount;
-    info->MaxCurrent = motor.MaxCurrent;
-    info->MaxSpeed = motor.MaxSpeed;
-    info->SpeedKp = motor.PIDInfoSpeed.Kp;
-    info->SpeedKi = motor.PIDInfoSpeed.Ki;
-    info->PositionKp = motor.PIDInfoPosition.Kp;
-    info->PositionKi = motor.PIDInfoPosition.Ki;
-    info->AnticoggingCalibratedFlag = motor.AnticoggingCalibratedFlag;
-    info->IsOpenAntiCoggingFlag = motor.IsOpenAntiCoggingFlag;
-    info->HeartbeatFlag = motor.HeartbeatFlag;
-    info->HeartbeatCycle = motor.HeartbeatCycle;
+    info->MaxCurrent = m->MaxCurrent;
+    info->MaxSpeed = m->MaxSpeed;
+    info->SpeedKp = m->PIDInfoSpeed.Kp;
+    info->SpeedKi = m->PIDInfoSpeed.Ki;
+    info->PositionKp = m->PIDInfoPosition.Kp;
+    info->PositionKi = m->PIDInfoPosition.Ki;
+    info->AnticoggingCalibratedFlag = m->AnticoggingCalibratedFlag;
+    info->IsOpenAntiCoggingFlag = m->IsOpenAntiCoggingFlag;
+    info->HeartbeatFlag = m->HeartbeatFlag;
+    info->HeartbeatCycle = m->HeartbeatCycle;
 
     FMCErasePages(CONFIG_CHANGED_FLAG_ADDR, 1);
     FMCWriteBytes(CONFIG_CHANGED_FLAG_ADDR, buf, sizeof(buf));
-    FMCWriteWords(ANTICOGING_TABLE_ADDR, (uint32_t*)motor.AnticogongTorqueTable,
-                  ANTICOGING_TABLE_NUM);
+    FMCWriteWords(ANTICOGING_TABLE_ADDR, (uint32_t*)m->AnticogongTorqueTable, ANTICOGING_TABLE_NUM);
 
     resp[0] = SP_GetStatusFlags(ctx);
     resp[1] = result;
@@ -394,7 +400,7 @@ static void SP_CmdSave(SP_Context_t* ctx)
 /// @brief 处理 0x05 批量写入变量
 static void SP_CmdWriteVar(SP_Context_t* ctx)
 {
-    uint8_t resp[1 + 2 * 64];
+    uint8_t resp[1 + 2 * SP_MAX_STREAM_VARS];
     uint8_t resp_len = 1;
     resp[0] = SP_GetStatusFlags(ctx);
 
@@ -433,7 +439,7 @@ static void SP_CmdWriteVar(SP_Context_t* ctx)
         remaining -= type_size;
 
         if(var_idx == 0)
-            SP_SetDeviceAddr(ctx, motor.MotorID);
+            SP_SetDeviceAddr(ctx, SP_PARENT(ctx)->MotorID);
 
         resp[resp_len++] = var_idx;
         resp[resp_len++] = r;
@@ -458,6 +464,8 @@ static void SP_CmdReadVar(SP_Context_t* ctx)
 
         if(SP_ReadVariable(ctx, idx, &resp[1 + data_len], &value_len) == 0)
             data_len += value_len;
+        else // 读取失败时直接返回，防止返回错位数据
+            break;
     }
 
     SP_SendFrame(ctx, ctx->frame_from, SP_CMD_RETURN_VAR, ctx->frame_seqid, resp, (uint8_t)(1 + data_len));
@@ -563,6 +571,8 @@ static void SP_CmdBatchRead(SP_Context_t* ctx)
 
         if(SP_ReadVariable(ctx, ctx->stream.var_indices[i], &data[1 + data_len], &value_len) == 0)
             data_len += value_len;
+        else // 读取失败直接返回，防止返回错位数据
+            break;
     }
 
     SP_SendFrame(ctx, ctx->frame_from, SP_CMD_BATCH_READ_RESP, ctx->frame_seqid,
@@ -578,10 +588,10 @@ static void SP_CmdPing(SP_Context_t* ctx)
 
 /*------------------长数据读写------------------*/
 
-#define SP_LONG_READ_CHUNK  248    /* 每片最大数据字节数 (255-1状态-1总片数-1片序号-2预留) */
-#define SP_LONG_WRITE_CHUNK 243    /* 每片最大数据字节数 (255-1索引-2总长-1总片数-1片序号) */
+#define SP_LONG_READ_CHUNK  248
+#define SP_LONG_WRITE_CHUNK 243
 
-/// @brief 处理 0x0B 长数据读取
+/// @brief 处理 0x0B 长数据读取 (逐片流式，无中间缓冲)
 static void SP_CmdLongRead(SP_Context_t* ctx)
 {
     if(ctx->frame_len < 3)
@@ -592,37 +602,46 @@ static void SP_CmdLongRead(SP_Context_t* ctx)
 
     uint8_t  var_idx  = ctx->frame_data[0];
     uint16_t read_len = ctx->frame_data[1] | ((uint16_t)ctx->frame_data[2] << 8);
+    const SP_VarInfo_t* v = &ctx->var_map[var_idx];
 
-    static uint8_t buffer[SP_LONG_BUF_SIZE];
-    uint16_t total_len = sizeof(buffer);
-    if(SP_ReadVariable(ctx, var_idx, buffer, &total_len) != 0)
+    if(!v->read_fn)
     {
-        SP_SendNak(ctx, SP_NAK_INVALID_INDEX);
+        SP_SendNak(ctx, SP_NAK_UNSUPPORTED_CMD);
         return;
+    }
+
+    /* 查询总大小 */
+    uint16_t total_len = 0;
+    if(v->read_fn(NULL, v->type, NULL, &total_len) != 0)
+    {
+        SP_SendNak(ctx, SP_NAK_INVALID_INDEX); return;
     }
 
     if(read_len == 0 || read_len > total_len) read_len = total_len;
 
+    // 计算总片数
     uint8_t total_frags = (uint8_t)((read_len + SP_LONG_READ_CHUNK - 1) / SP_LONG_READ_CHUNK);
 
     for(uint8_t frag = 0; frag < total_frags; frag++)
     {
-        uint16_t offset = (uint16_t)frag * SP_LONG_READ_CHUNK;
-        uint8_t  chunk_len = (uint8_t)((read_len - offset > SP_LONG_READ_CHUNK)
-                                       ? SP_LONG_READ_CHUNK : (read_len - offset));
+        uint16_t off = (uint16_t)frag * SP_LONG_READ_CHUNK; // 总偏移量
+        uint16_t chunk = SP_LONG_READ_CHUNK;    // 当前片大小
+        if(off + chunk > read_len) chunk = read_len - off;
 
         uint8_t resp[3 + SP_LONG_READ_CHUNK];
         resp[0] = SP_GetStatusFlags(ctx);
         resp[1] = total_frags;
         resp[2] = frag;
-        memcpy(&resp[3], &buffer[offset], chunk_len);
+
+        uint16_t actual = chunk;
+        v->read_fn((const uint8_t*)ctx->var_base + v->offset + off, v->type, &resp[3], &actual);
 
         SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_READ_RESP, ctx->frame_seqid,
-                     resp, (uint8_t)(3 + chunk_len));
+            resp, (uint8_t)(3 + actual));
     }
 }
 
-/// @brief 处理 0x12 长数据写入
+/// @brief 处理 0x12 长数据写入 (逐片流式，无累积缓冲)
 static void SP_CmdLongWrite(SP_Context_t* ctx)
 {
     if(ctx->frame_len < 5)
@@ -631,56 +650,17 @@ static void SP_CmdLongWrite(SP_Context_t* ctx)
         return;
     }
 
-    uint8_t  var_idx     = ctx->frame_data[0];
-    uint16_t total_len   = ctx->frame_data[1] | ((uint16_t)ctx->frame_data[2] << 8);
+    uint8_t  var_idx = ctx->frame_data[0];
     uint8_t  total_frags = ctx->frame_data[3];
     uint8_t  frag_seq    = ctx->frame_data[4];
     uint16_t frag_len    = ctx->frame_len - 5;
+    const SP_VarInfo_t* v = &ctx->var_map[var_idx];
 
-    if(var_idx >= SP_VAR_COUNT)
-    {
-        SP_SendNak(ctx, SP_NAK_INVALID_INDEX);
-        return;
-    }
+    if(!v->write_fn) { SP_SendNak(ctx, SP_NAK_UNSUPPORTED_CMD); return; }
 
-    /* 首片初始化 */
-    if(frag_seq == 0)
-    {
-        ctx->long_write_var_idx = var_idx;
-        ctx->long_write_total_len = total_len;
-        ctx->long_write_total_frags = total_frags;
-        ctx->long_write_received = 0;
-        ctx->long_write_last_frag = 0;
-    }
-
-    /* 序号校验 */
-    if(frag_seq != ctx->long_write_last_frag)
-    {
-        uint8_t resp[2] = { SP_GetStatusFlags(ctx), 2 };
-        SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_WRITE_RESP, ctx->frame_seqid, resp, 2);
-        return;
-    }
-    ctx->long_write_last_frag = frag_seq + 1;
-
-    /* 累积长度检查 */
-    if(ctx->long_write_received + frag_len > SP_LONG_BUF_SIZE)
-    {
-        uint8_t resp[2] = { SP_GetStatusFlags(ctx), 3 };
-        SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_WRITE_RESP, ctx->frame_seqid, resp, 2);
-        return;
-    }
-
-    static uint8_t sp_long_write_buf[SP_LONG_BUF_SIZE];   /* 长写累积缓冲 */
-
-    memcpy(&sp_long_write_buf[ctx->long_write_received], &ctx->frame_data[5], frag_len);
-    ctx->long_write_received += frag_len;
-
-    /* 末片: 最终写入 */
-    uint8_t result = 0;
-    if(frag_seq == total_frags - 1)
-    {
-        result = SP_WriteVariable(ctx, var_idx, sp_long_write_buf, ctx->long_write_received);
-    }
+    uint16_t off = (uint16_t)frag_seq * SP_LONG_WRITE_CHUNK;
+    uint8_t result = v->write_fn((uint8_t*)ctx->var_base + v->offset + off,
+        v->type, &ctx->frame_data[5], frag_len);
 
     uint8_t resp[2] = { SP_GetStatusFlags(ctx), result };
     SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_WRITE_RESP, ctx->frame_seqid, resp, 2);
@@ -691,22 +671,21 @@ static void SP_CmdLongWrite(SP_Context_t* ctx)
 /// @brief 处理 0x09 设备发现 (广播)
 static void SP_CmdDiscovery(SP_Context_t* ctx)
 {
-    /* 检查本设备 ID 是否在已发现列表中 */
+    MotorInfo* m = SP_PARENT(ctx);
+
     for(uint8_t i = 0; i < ctx->frame_len; i++)
     {
-        if(ctx->frame_data[i] == motor.MotorID) return;  // 已在列表中，不回复
+        if(ctx->frame_data[i] == m->MotorID) return;
     }
 
-    /* 随机延迟 0~200ms 防止碰撞 */
-    uint32_t delay_us = (GetNowTime_us( ) ^ motor.MotorID) % 200001;
+    uint32_t delay_us = (GetNowTime_us( ) ^ m->MotorID) % 200001;
     Delay_us(delay_us);
 
-    /* 读取 MCU UID (GD32F30x: 96bit @ 0x1FFFF7E8) */
-    uint8_t resp[1 + 1 + 1 + 12];  // 状态 + MotorID + FW版本 + UID
+    uint8_t resp[1 + 1 + 1 + 12];
     resp[0] = SP_GetStatusFlags(ctx);
-    resp[1] = motor.MotorID;
-    resp[2] = 0x10;  // FW版本 v1.0
-    memcpy(&resp[3], (const void*)0x1FFFF7E8, 12);
+    resp[1] = m->MotorID;
+    resp[2] = 0x10;
+    memcpy(&resp[3], (const void*)MCU_UID_ADDR, 12);
 
     SP_SendFrame(ctx, ctx->frame_from, SP_CMD_DISCOVERY_RESP, 0, resp, sizeof(resp));
 }
@@ -746,7 +725,7 @@ static void SP_CmdUIDWrite(SP_Context_t* ctx)
     }
 
     /* 对比 MCU UID */
-    if(memcmp(&ctx->frame_data[uid_offset], (const void*)0x1FFFF7E8, 12) != 0)
+    if(memcmp(&ctx->frame_data[uid_offset], (const void*)MCU_UID_ADDR, 12) != 0)
         return;  // UID 不匹配，不回复
 
     /* UID 匹配，执行单变量写入 */
@@ -785,25 +764,38 @@ static void SP_CmdEventCfg(SP_Context_t* ctx)
 
 static uint8_t sp_get_status_flags(const SP_Context_t* ctx)
 {
-    (void)ctx;
+    MotorInfo* m = SP_PARENT(ctx);
     uint8_t f = 0;
-    if(motor.WarningInfo) f |= SP_FLAG_WARNING;
-    if(motor.ErrorInfo)   f |= SP_FLAG_ERROR;
+    if(m->WarningInfo) f |= SP_FLAG_WARNING;
+    if(m->ErrorInfo)   f |= SP_FLAG_ERROR;
     return f;
 }
 
 static void sp_watchdog_trigger(const SP_Context_t* ctx)
 {
-    (void)ctx;
-    switch(motor.CurMode)
+    MotorInfo* m = SP_PARENT(ctx);
+    switch(m->CurMode)
     {
-    case MM_CurrentControl: motor.TargetCurrent = 0.0f; break;
-    case MM_SpeedControl:   motor.AxisTargetSpeed = 0.0f; break;
-    case MM_PositionControl: break;
-    case MM_DetectingResistance: case MM_DetectingInductance:
-    case MM_EncoderCalibration:  case MM_AnticoggingCalibration:
-    case MM_OpenLoopVF: case MM_OpenLoopIF:
-        motor.NextMode = MM_NULL; break;
+    case MM_CurrentControl:
+        m->TargetCurrent = 0.0f;
+        break;
+
+    case MM_SpeedControl:
+        m->AxisTargetSpeed = 0.0f;
+        break;
+
+    case MM_PositionControl:
+        break;
+
+    case MM_DetectingResistance:
+    case MM_DetectingInductance:
+    case MM_EncoderCalibration:
+    case MM_AnticoggingCalibration:
+    case MM_OpenLoopVF:
+    case MM_OpenLoopIF:
+        m->NextMode = MM_NULL;
+        break;
+
     default: break;
     }
 }

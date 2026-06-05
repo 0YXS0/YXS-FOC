@@ -12,6 +12,7 @@
 #define CONFIG_CHANGED_FLAG_ADDR (0x0803B000)   // 配置改变标志位地址
 #define SYSTEM_CONFIG_INFO_ADDR (CONFIG_CHANGED_FLAG_ADDR + 1)  // 系统配置信息地址
 #define ANTICOGING_TABLE_ADDR (0x0803B800)  // 抗齿槽力矩表地址
+#define MCU_UID_ADDR (0x1FFFF7E8)            // GD32F30x 96位唯一ID基址
 
 // 定义编码器信息
 #define ENCODER_PULSE 16383	// 编码器最大计数值(2^n-1)(n代表编码器位数)

@@ -12,7 +12,6 @@
 #define SP_FRAME_OVERHEAD     8     // Start+From+To+SeqID+Cmd+Len+CRC+Stop
 #define SP_DUP_DETECT_SLOTS   4     // 重复帧检测槽位数 (发送者地址 + 序列号 + 命令字)
 #define SP_MAX_STREAM_VARS    64    // 最大数据流变量数 (受限于帧数据长度和状态标志占用)
-#define SP_LONG_BUF_SIZE      512   // 长数据读写缓冲区(须 > SP_MAX_DATA_LEN)
 #define SP_RECEIVE_TIMEOUT_MS 100   // 接收超时 (ms)，超过则丢弃未完成帧
 
 /*------------------响应帧状态标志 (Data 首字节)------------------*/
@@ -247,12 +246,6 @@ typedef struct SP_Context
     uint8_t  event_sn;          /* 事件序列号(0-255,自增) */
     uint8_t  event_target_addr; /* 事件通知目标地址 */
 
-    /* 长数据写入状态 */
-    uint16_t long_write_total_len;    /* 总长度 */
-    uint16_t long_write_received;     /* 已接收长度 */
-    uint8_t  long_write_total_frags;  /* 总分片数 */
-    uint8_t  long_write_last_frag;    /* 上一片序号 */
-    uint8_t  long_write_var_idx;      /* 目标变量索引 */
 
     /* 注册表 */
     const SP_VarInfo_t* var_map;   /* 变量映射表 */
