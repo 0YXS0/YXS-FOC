@@ -1,18 +1,37 @@
 #include "USART.h"
-#include "stdio.h"
 #include "stdarg.h"
-#include "stdlib.h"
 #include "lwrb/lwrb.h"
 #include "gd32f30x.h"
-#include "Command.h"
 
-#define USART1_RX_SIZE 512
-#define USART1_TX_SIZE 4096
+#define USART1_RX_SIZE 1024
+#define USART1_TX_SIZE 1024
 static char USART1RX_Buffer[USART1_RX_SIZE] __attribute__((aligned(4))) = { 0 };   //串口1接收缓存
 static char USART1TX_Buffer[USART1_TX_SIZE] __attribute__((aligned(4))) = { 0 };   //串口1发送缓存
 lwrb_t Usart1RxRingBuffer; //串口1接收环形缓冲区
 lwrb_t Usart1TxRingBuffer; //串口1发送环形缓冲区
-volatile uint32_t CurUsart1TxDataSize = 0;   //当前串口1正在发送的数据大小
+static volatile uint32_t CurUsart1TxDataSize = 0;   //当前串口1正在发送的数据大小
+static volatile uint32_t rx_last_offset = 0;  // RX DMA 上次处理偏移 (IDLE/半满/全满共用)
+
+/// @brief 尝试从环形缓冲启动一次 TX DMA (DMA空闲且环中有数据时)
+static void tx_dma_try_start(struct lwrb* buff)
+{
+    if(dma_transfer_number_get(DMA0, DMA_CH6) != 0) return;
+    uint32_t sz = lwrb_get_linear_block_read_length(buff);
+    if(sz == 0) return;
+    uint8_t* addr = (uint8_t*)lwrb_get_linear_block_read_address(buff);
+    dma_channel_disable(DMA0, DMA_CH6);
+    dma_memory_address_config(DMA0, DMA_CH6, (uint32_t)addr);
+    dma_transfer_number_config(DMA0, DMA_CH6, sz);
+    CurUsart1TxDataSize = sz;
+    dma_channel_enable(DMA0, DMA_CH6);
+}
+
+/// @brief TX 环形缓冲写事件回调: 数据到达即时启动 DMA
+void Usart1TxRbEvtHandle(struct lwrb* buff, lwrb_evt_type_t evt, lwrb_sz_t bp)
+{
+    (void)bp;
+    if(evt == LWRB_EVT_WRITE) tx_dma_try_start(buff);
+}
 
 /// @brief 串口DMA配置
 static void UsartDmaConfig(void)
@@ -54,11 +73,12 @@ static void UsartDmaConfig(void)
     dma_memory_to_memory_disable(DMA0, DMA_CH5);    //禁止内存到内存传输
     dma_memory_to_memory_disable(DMA0, DMA_CH6);    //禁止内存到内存传输
 
-    dma_interrupt_enable(DMA0, DMA_CH6, DMA_INT_FTF); //使能DMA0通道6传输完成中断
-    nvic_irq_enable(DMA0_Channel6_IRQn, 1, 1);  //使能DMA0通道6中断
+    dma_interrupt_enable(DMA0, DMA_CH5, DMA_INT_HTF | DMA_INT_FTF); // RX 半满/全满中断
+    nvic_irq_enable(DMA0_Channel5_IRQn, 1, 1);
+    dma_interrupt_enable(DMA0, DMA_CH6, DMA_INT_HTF | DMA_INT_FTF);
+    nvic_irq_enable(DMA0_Channel6_IRQn, 1, 1);
 
-    dma_channel_enable(DMA0, DMA_CH5);  //使能DMA0通道5
-    dma_channel_disable(DMA0, DMA_CH6); //使能DMA0通道6
+    dma_channel_disable(DMA0, DMA_CH6);
 }
 
 /// @brief 串口1配置
@@ -95,55 +115,65 @@ void UsartConfig(void)
 
     usart_enable(USART1);   // 使能串口
 
-    lwrb_init(&Usart1RxRingBuffer, USART1RX_Buffer, USART1_RX_SIZE); // 初始化串口1接收环形缓冲区
-    lwrb_init(&Usart1TxRingBuffer, USART1TX_Buffer, USART1_TX_SIZE); // 初始化串口1发送环形缓冲区
-    void Usart1TxRbEvtHandle(struct lwrb* buff, lwrb_evt_type_t evt, lwrb_sz_t bp);
+    lwrb_init(&Usart1RxRingBuffer, USART1RX_Buffer, USART1_RX_SIZE);
+    lwrb_init(&Usart1TxRingBuffer, USART1TX_Buffer, USART1_TX_SIZE);
+
+    // TX环形缓冲写事件回调函数
+    lwrb_set_evt_fn(&Usart1TxRingBuffer, Usart1TxRbEvtHandle);
+
+    dma_channel_enable(DMA0, DMA_CH5);  // usart 已使能，RX DMA 此时启动
 }
 
-/// @brief 串口1 中断处理函数
+/// @brief 串口1 IDLE中断: 帧间空闲时推进 lwrb
 void USART1_IRQHandler(void)
 {
-    static uint32_t lastOffset = 0; // 上次处理数据偏移量
     if(usart_interrupt_flag_get(USART1, USART_INT_FLAG_IDLE) == SET)
     {
-        usart_data_receive(USART1); // 清USART_INT_FLAG_IDLE标志位
-
-        uint32_t currentOffset = USART1_RX_SIZE - dma_transfer_number_get(DMA0, DMA_CH5); // 当前数据偏移量
-        uint32_t recvSize = currentOffset >= lastOffset
-            ? (currentOffset - lastOffset)
-            : (USART1_RX_SIZE - lastOffset + currentOffset);
-        lwrb_advance(&Usart1RxRingBuffer, recvSize);    // 更新环形缓冲区写指针
-        lastOffset = currentOffset;
+        usart_data_receive(USART1);
+        uint32_t offset = USART1_RX_SIZE - dma_transfer_number_get(DMA0, DMA_CH5);
+        uint32_t sz = offset >= rx_last_offset
+            ? (offset - rx_last_offset)
+            : (USART1_RX_SIZE - rx_last_offset + offset);
+        if(sz > 0) lwrb_advance(&Usart1RxRingBuffer, sz);
+        rx_last_offset = offset;
     }
 }
 
-/// @brief DMA0通道6中断处理函数
+/// @brief DMA0通道5中断: RX半满/全满时推进 lwrb (高速连续数据不丢帧)
+void DMA0_Channel5_IRQHandler(void)
+{
+    if(dma_interrupt_flag_get(DMA0, DMA_CH5, DMA_INT_FLAG_HTF)
+        || dma_interrupt_flag_get(DMA0, DMA_CH5, DMA_INT_FLAG_FTF))
+    {
+        dma_interrupt_flag_clear(DMA0, DMA_CH5, DMA_INT_FLAG_HTF);
+        dma_interrupt_flag_clear(DMA0, DMA_CH5, DMA_INT_FLAG_FTF);
+        uint32_t offset = USART1_RX_SIZE - dma_transfer_number_get(DMA0, DMA_CH5);
+        uint32_t sz = offset >= rx_last_offset
+            ? (offset - rx_last_offset)
+            : (USART1_RX_SIZE - rx_last_offset + offset);
+        if(sz > 0) lwrb_advance(&Usart1RxRingBuffer, sz);
+        rx_last_offset = offset;
+    }
+}
+
+/// @brief DMA0通道6中断: TX完成时释放读指针并链式启动下一段
 void DMA0_Channel6_IRQHandler(void)
 {
-    if(dma_interrupt_flag_get(DMA0, DMA_CH6, DMA_INT_FLAG_FTF))
-    {/// 传输完成中断
-        dma_interrupt_flag_clear(DMA0, DMA_CH6, DMA_INT_FLAG_FTF);  // 清除传输完成中断标志
+    if(dma_interrupt_flag_get(DMA0, DMA_CH6, DMA_INT_FLAG_HTF)
+        || dma_interrupt_flag_get(DMA0, DMA_CH6, DMA_INT_FLAG_FTF))
+    {
+        dma_interrupt_flag_clear(DMA0, DMA_CH6, DMA_INT_FLAG_HTF);
+        dma_interrupt_flag_clear(DMA0, DMA_CH6, DMA_INT_FLAG_FTF);
         lwrb_skip(&Usart1TxRingBuffer, CurUsart1TxDataSize);
         CurUsart1TxDataSize = 0;
+        tx_dma_try_start(&Usart1TxRingBuffer);  // 链式发送环中剩余数据
     }
 }
 
-/// @brief 串口发送环形缓冲区数据
+/// @brief 串口发送环形缓冲区数据 (主循环兜底)
 void UsartFlushBuffer(void)
 {
-    if(dma_transfer_number_get(DMA0, DMA_CH6) == 0)
-    {/// 上次发送完成，可以发送新数据
-        uint32_t canSendSize = lwrb_get_linear_block_read_length(&Usart1TxRingBuffer);
-        if(canSendSize > 0)
-        {
-            uint8_t* sendAddr = (uint8_t*)lwrb_get_linear_block_read_address(&Usart1TxRingBuffer);
-            dma_channel_disable(DMA0, DMA_CH6);
-            dma_memory_address_config(DMA0, DMA_CH6, (uint32_t)sendAddr);
-            dma_transfer_number_config(DMA0, DMA_CH6, canSendSize);
-            CurUsart1TxDataSize = canSendSize;
-            dma_channel_enable(DMA0, DMA_CH6);
-        }
-    }
+    tx_dma_try_start(&Usart1TxRingBuffer);
 }
 
 typedef union __FloatLongType
@@ -155,22 +185,19 @@ typedef union __FloatLongType
 /// @brief 打印调试信息函数(配合VOFA+使用)
 /// @param Num 可变参数个数
 /// @param ... 可变参数(float类型)
-void JustFloatShow(int Num, ...)	// Justfloat 数据协议
+void JustFloatShow(int Num, ...)
 {
+    if(lwrb_get_free(&Usart1TxRingBuffer) < (uint32_t)Num * 4 + 4) return;
     va_list args;
     FloatLongType fl;
-
     va_start(args, Num);
-    for(uint8_t i = 0; i < Num; i++)	// 发送数据
+    for(uint8_t i = 0; i < Num; i++)
     {
         fl.fdata = va_arg(args, double);
         lwrb_write(&Usart1TxRingBuffer, &fl.data, sizeof(fl.data));
     }
     va_end(args);
-    //发送帧尾
-    fl.data[0] = 0x00;
-    fl.data[1] = 0x00;
-    fl.data[2] = 0x80;
-    fl.data[3] = 0x7f;
+    fl.data[0] = 0x00; fl.data[1] = 0x00;
+    fl.data[2] = 0x80; fl.data[3] = 0x7f;
     lwrb_write(&Usart1TxRingBuffer, &fl.data, sizeof(fl.data));
 }

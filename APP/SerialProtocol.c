@@ -125,6 +125,9 @@ SP_StatusFlags_t SP_GetStatusFlags(SP_Context_t* ctx)
 /// @return 实际写入 Tx 缓冲的字节数
 uint8_t SP_SendFrame(SP_Context_t* ctx, uint8_t to, uint8_t cmd, uint8_t seqid, const uint8_t* data, uint8_t len)
 {
+    if(lwrb_get_free(ctx->tx_buffer) < SP_FRAME_OVERHEAD + len)
+        return 0;
+
     static uint8_t buf[SP_FRAME_OVERHEAD + SP_MAX_DATA_LEN];
     uint8_t crc = 0x00;
     uint16_t index = 0;
