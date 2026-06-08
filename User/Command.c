@@ -828,6 +828,12 @@ void SP_RegisterAppCommands(SP_Context_t* ctx)
     SP_RegisterVarMap(ctx, sp_var_map, SP_VAR_COUNT);
     SP_RegisterCmdTable(ctx, sp_cmd_table, SP_CMD_COUNT);
     ctx->var_base = (void*)&motor;
+    ctx->get_time_fn = GetNowTime_ms;
     ctx->get_status_flags_fn = sp_get_status_flags;
     ctx->watchdog_trigger_fn = sp_watchdog_trigger;
+
+    SP_Time_t now = GetNowTime_ms();
+    ctx->boot_time_ms = now;
+    ctx->last_valid_frame_time_ms = now;
+    ctx->last_rx_byte_time_ms = now;
 }

@@ -153,12 +153,12 @@ typedef enum
     SP_EVENT_SYS_READY = 0x09,
 } SP_EventCode_t;
 
-/* 时间比较宏: 处理 uint32_t 环绕 (要求 timeout < 2^31 ms) */
-#define TIME_EXPIRED(now, then, timeout)  ((int32_t)((now) - (then)) >= (int32_t)(timeout))
-#define TIME_BEFORE(now, then)            ((int32_t)((now) - (then)) < 0)
-
 /*------------------前向声明------------------*/
 typedef struct SP_Context SP_Context_t;
+
+/* 时间类型 */
+typedef uint64_t SP_Time_t;
+typedef SP_Time_t(*SP_GetTimeFn_t)(void);
 
 /*------------------回调函数类型------------------*/
 typedef uint8_t(*SP_VarReadFn_t) (const void* addr, SP_VarType_t type, uint8_t* out, uint16_t* out_len);
@@ -166,8 +166,8 @@ typedef uint8_t(*SP_VarWriteFn_t) (void* addr, SP_VarType_t type, const uint8_t*
 typedef void (*SP_CmdHandler_t) (SP_Context_t* ctx);
 
 /*--- 应用层回调类型 ---*/
-typedef uint8_t(*SP_GetStatusFlagsFn_t)(const SP_Context_t* ctx);   // 获取应用层状态标志
-typedef void (*SP_WatchdogTriggerFn_t)(const SP_Context_t* ctx);    // 看门狗超时安全动作
+typedef uint8_t(*SP_GetStatusFlagsFn_t)(const SP_Context_t* ctx);
+typedef void (*SP_WatchdogTriggerFn_t)(const SP_Context_t* ctx);
 
 /*------------------变量映射条目------------------*/
 typedef struct _SP_VarInfo
@@ -206,7 +206,7 @@ typedef struct SP_Context
     uint8_t frame_data[SP_MAX_DATA_LEN]; /* 帧数据 */
 
     uint8_t  device_addr;       /* 本设备地址 */
-    uint32_t last_rx_byte_time_ms; /* 最后一次收到字节的时间 */
+    SP_Time_t last_rx_byte_time_ms; /* 最后一次收到字节的时间 */
 
     /* 状态标志 */
     uint8_t mode_changed;       /* 模式发生变化 */
@@ -228,7 +228,7 @@ typedef struct SP_Context
         uint8_t  var_indices[SP_MAX_STREAM_VARS]; /* 上报变量索引 */
         uint8_t  var_count;     /* 变量个数 */
         uint16_t frame_data_size; /* 预计算: 状态标志(1B) + 所有变量固定大小之和 */
-        uint32_t next_send_time_ms; /* 下次发送时间 */
+        SP_Time_t next_send_time_ms; /* 下次发送时间 */
         uint8_t  seqid;         /* 数据流 SeqID */
         uint8_t  active;        /* 是否激活 */
         uint8_t  target_addr;   /* 目标地址 */
@@ -236,8 +236,8 @@ typedef struct SP_Context
 
     /* 通信看门狗 */
     uint16_t watchdog_timeout_ms;   /* 超时值(ms), 0=关闭 */
-    uint32_t last_valid_frame_time_ms; /* 最后一次收到有效帧时间 */
-    uint32_t boot_time_ms;              /* 启动时间 */
+    SP_Time_t last_valid_frame_time_ms; /* 最后一次收到有效帧时间 */
+    SP_Time_t boot_time_ms;              /* 启动时间 */
     uint8_t  watchdog_triggered;        /* 已触发标志 */
 
     /* 事件通知配置 */
@@ -257,6 +257,7 @@ typedef struct SP_Context
     /* 应用层回调 (解耦 motor 依赖) */
     SP_GetStatusFlagsFn_t  get_status_flags_fn;  /* NULL → 仅内部标志位 */
     SP_WatchdogTriggerFn_t watchdog_trigger_fn;  /* NULL → 仅置位不动作 */
+    SP_GetTimeFn_t get_time_fn;        /* 获取当前时间 (ms) */
 } SP_Context_t;
 
 /*------------------API------------------*/

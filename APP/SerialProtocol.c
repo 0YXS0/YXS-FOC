@@ -1,6 +1,5 @@
 #include "SerialProtocol.h"
 #include "CRC8.h"
-#include "Time.h"
 #include "string.h"
 
 /*------------------变量读写默认实现------------------*/
@@ -294,7 +293,7 @@ static const SP_CmdInfo_t* sp_find_cmd(const SP_Context_t* ctx, uint8_t cmd)
 /// @param ctx 协议上下文
 static void SP_HandleValidFrame(SP_Context_t* ctx)
 {
-    ctx->last_valid_frame_time_ms = GetNowTime_ms( );
+    ctx->last_valid_frame_time_ms = ctx->get_time_fn( );
 
     if(!SP_IsForUs(ctx)) return;
 
@@ -316,10 +315,10 @@ static void SP_HandleValidFrame(SP_Context_t* ctx)
 void SP_Process(SP_Context_t* ctx)
 {
     uint8_t data;
-    uint32_t now = GetNowTime_ms( );
+    SP_Time_t now = ctx->get_time_fn( );
 
     if(ctx->state != SP_STATE_START
-        && TIME_EXPIRED(now, ctx->last_rx_byte_time_ms, SP_RECEIVE_TIMEOUT_MS))
+        && (SP_Time_t)(now - ctx->last_rx_byte_time_ms) >= SP_RECEIVE_TIMEOUT_MS)
     {
         ctx->state = SP_STATE_START;
     }
@@ -341,9 +340,9 @@ void SP_StreamProcess(SP_Context_t* ctx)
 {
     if(!ctx->stream.active || ctx->stream.var_count == 0) return;
 
-    uint32_t now = GetNowTime_ms( );
+    SP_Time_t now = ctx->get_time_fn( );
 
-    if(ctx->stream.period_ms != 0 && TIME_BEFORE(now, ctx->stream.next_send_time_ms))
+    if(ctx->stream.period_ms != 0 && (int32_t)(now - ctx->stream.next_send_time_ms) < 0)
         return;
 
     if(lwrb_get_free(ctx->tx_buffer) < SP_FRAME_OVERHEAD + ctx->stream.frame_data_size)
@@ -379,10 +378,10 @@ void SP_WatchdogCheck(SP_Context_t* ctx)
 {
     if(ctx->watchdog_timeout_ms == 0) return;
 
-    uint32_t now = GetNowTime_ms( );
+    SP_Time_t now = ctx->get_time_fn( );
 
     /* 上电 5 秒抑制期 (使用有符号差值防溢出) */
-    if(!TIME_EXPIRED(now, ctx->boot_time_ms, 5000)) return;
+    if(now - ctx->boot_time_ms < 5000) return;
 
     uint32_t effective = ctx->watchdog_timeout_ms;
     if(ctx->stream.active)
@@ -393,7 +392,7 @@ void SP_WatchdogCheck(SP_Context_t* ctx)
         if(ext > effective) effective = ext;
     }
 
-    if(!TIME_EXPIRED(now, ctx->last_valid_frame_time_ms, effective)) return;
+    if(now - ctx->last_valid_frame_time_ms < effective) return;
     if(ctx->watchdog_triggered) return;
 
     ctx->watchdog_triggered = 1;
@@ -415,9 +414,6 @@ void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_
     ctx->device_addr = device_addr;
     ctx->rx_buffer = rx_buf;
     ctx->tx_buffer = tx_buf;
-    ctx->boot_time_ms = GetNowTime_ms( );
-    ctx->last_valid_frame_time_ms = ctx->boot_time_ms;
-    ctx->last_rx_byte_time_ms = ctx->boot_time_ms;
     ctx->stream.period_ms = 0xFFFF;
 }
 
@@ -473,12 +469,12 @@ void SP_EventNotify(SP_Context_t* ctx, uint8_t event_code, const uint8_t* event_
             [SP_EVENT_ERR_TRIGGER] = 0,
             [SP_EVENT_ERR_CLEAR] = 50,
         };
-        static uint32_t last_send[16];
+        static SP_Time_t last_send[16];
         uint8_t db_ms = (event_code < sizeof(sp_debounce_ms)) ? sp_debounce_ms[event_code] : 50;
         if(db_ms > 0)
         {
-            uint32_t now = GetNowTime_ms( );
-            if(!TIME_EXPIRED(now, last_send[event_code], db_ms)) return;
+            SP_Time_t now = ctx->get_time_fn( );
+            if(now - last_send[event_code] < db_ms) return;
             last_send[event_code] = now;
         }
     }
