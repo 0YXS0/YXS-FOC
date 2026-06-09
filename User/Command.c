@@ -439,7 +439,7 @@ static void SP_CmdWriteVar(SP_Context_t* ctx)
         remaining -= type_size;
 
         if(var_idx == 0)
-            SP_SetDeviceAddr(ctx, SP_PARENT(ctx)->MotorID);
+            ctx->device_addr = SP_PARENT(ctx)->MotorID;  // 同步更新设备地址，确保后续通信正确
 
         resp[resp_len++] = var_idx;
         resp[resp_len++] = r;
@@ -740,24 +740,25 @@ static void SP_CmdUIDWrite(SP_Context_t* ctx)
 /// @brief 处理 0x1F 事件通知配置
 static void SP_CmdEventCfg(SP_Context_t* ctx)
 {
-    if(ctx->frame_len < 2)
+    if(ctx->frame_len < 3)
     {
         SP_SendNak(ctx, SP_NAK_INVALID_LEN);
         return;
     }
 
     ctx->event_enabled = ctx->frame_data[0];
-    ctx->event_source_mask = ctx->frame_data[1];
+    ctx->event_mask = ctx->frame_data[1] | ((uint16_t)ctx->frame_data[2] << 8);
     ctx->event_sn = 0;
     ctx->event_target_addr = ctx->frame_from;
 
-    uint8_t resp[4] = {
+    uint8_t resp[5] = {
         SP_GetStatusFlags(ctx),
         ctx->event_enabled,
-        ctx->event_source_mask,
+        ctx->frame_data[1],
+        ctx->frame_data[2],
         0  // result=success
     };
-    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_EVENT_CFG_RESP, ctx->frame_seqid, resp, 4);
+    SP_SendFrame(ctx, ctx->frame_from, SP_CMD_EVENT_CFG_RESP, ctx->frame_seqid, resp, 5);
 }
 
 /*------------------应用层回调 (供协议框架) ------------------*/

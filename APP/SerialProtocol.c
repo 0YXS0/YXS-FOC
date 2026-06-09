@@ -439,53 +439,40 @@ void SP_RegisterCmdTable(SP_Context_t* ctx, const SP_CmdInfo_t* table, uint8_t c
 
 /*------------------事件通知------------------*/
 
-/// @brief 发送事件通知帧 (含来源过滤和去抖)
+/// @brief 发送事件通知帧 (含掩码过滤和去抖)
 /// @param ctx 协议上下文
-/// @param event_code 事件码
+/// @param event_code 事件码 (uint16_t 位掩码, 直接对应 SP_EventCode_t)
 /// @param event_data 事件数据
 /// @param event_len 事件数据长度
-void SP_EventNotify(SP_Context_t* ctx, uint8_t event_code, const uint8_t* event_data, uint8_t event_len)
+void SP_EventNotify(SP_Context_t* ctx, SP_EventCode_t event_code, const uint8_t* event_data, uint8_t event_len)
 {
     if(!ctx->event_enabled) return;
 
-    /* 来源掩码检查 */
-    {
-        static const uint8_t sp_event_source_map[ ] = {
-            [SP_EVENT_MODE_SWITCH] = 0x01,[SP_EVENT_DET_COMPLETE] = 0x02,
-            [SP_EVENT_WARN_TRIGGER] = 0x04,[SP_EVENT_WARN_CLEAR] = 0x04,
-            [SP_EVENT_ERR_TRIGGER] = 0x08,[SP_EVENT_ERR_CLEAR] = 0x08,
-        };
-        uint8_t src_bit = (event_code < sizeof(sp_event_source_map)) ? sp_event_source_map[event_code] : 0;
-        if(src_bit && !(ctx->event_source_mask & src_bit)) return;
-    }
+    /* 事件掩码过滤: event_code 本身即掩码位, 直接按位比较 */
+    if(!(ctx->event_mask & event_code)) return;
 
-    /* 去抖: 查表替代魔数 (0 = 不去抖) */
+    /* 去抖: 默认 50ms, 特殊事件可在此覆盖 */
     {
-        static const uint8_t sp_debounce_ms[ ] = {
-            [SP_EVENT_MODE_SWITCH] = 50,
-            [SP_EVENT_DET_COMPLETE] = 50,
-            [SP_EVENT_WARN_TRIGGER] = 0,
-            [SP_EVENT_WARN_CLEAR] = 50,
-            [SP_EVENT_ERR_TRIGGER] = 0,
-            [SP_EVENT_ERR_CLEAR] = 50,
-        };
-        static SP_Time_t last_send[16];
-        uint8_t db_ms = (event_code < sizeof(sp_debounce_ms)) ? sp_debounce_ms[event_code] : 50;
+        uint8_t db_ms = 50;
+
         if(db_ms > 0)
         {
+            static SP_Time_t last_send[16];
+            uint8_t idx = __builtin_ctz(event_code);
             SP_Time_t now = ctx->get_time_fn( );
-            if(now - last_send[event_code] < db_ms) return;
-            last_send[event_code] = now;
+            if(now - last_send[idx] < db_ms) return;
+            last_send[idx] = now;
         }
     }
 
-    uint8_t data[2 + 8];
+    uint8_t data[3 + 8];
     if(event_len > 8) event_len = 8;
-    data[0] = event_code;
-    data[1] = ctx->event_sn++;
-    if(event_len > 0) memcpy(&data[2], event_data, event_len);
+    data[0] = (uint8_t)(event_code & 0xFF);     // 事件码低字节
+    data[1] = (uint8_t)(event_code >> 8);       // 事件码高字节
+    data[2] = ctx->event_sn++;                   // 序列号
+    if(event_len > 0) memcpy(&data[3], event_data, event_len);
 
-    SP_SendFrame(ctx, ctx->event_target_addr, SP_CMD_EVENT_NOTIFY, 0, data, (uint8_t)(2 + event_len));
+    SP_SendFrame(ctx, ctx->event_target_addr, SP_CMD_EVENT_NOTIFY, 0, data, (uint8_t)(3 + event_len));
 }
 
 /*------------------公共访问器------------------*/

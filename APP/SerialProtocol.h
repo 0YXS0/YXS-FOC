@@ -139,18 +139,16 @@ typedef enum _SP_Result
 
 /* 变量读写内部结果码 */
 
-/* 事件码 */
-typedef enum
+/* 事件码 (uint16_t 位掩码，每个 bit 代表一个独立事件，可直接用于掩码过滤) */
+typedef enum _SP_EventCode
 {
-    SP_EVENT_MODE_SWITCH = 0x01,
-    SP_EVENT_DET_COMPLETE = 0x02,
-    SP_EVENT_WARN_TRIGGER = 0x03,
-    SP_EVENT_WARN_CLEAR = 0x04,
-    SP_EVENT_ERR_TRIGGER = 0x05,
-    SP_EVENT_ERR_CLEAR = 0x06,
-    SP_EVENT_BL_STATUS = 0x07,
-    SP_EVENT_WDG_TIMEOUT = 0x08,
-    SP_EVENT_SYS_READY = 0x09,
+    SP_EVENT_MODE_SWITCH = 0x0001,  // bit 0: 模式切换
+    SP_EVENT_DET_COMPLETE = 0x0002,  // bit 1: 参数检测完成
+    SP_EVENT_WARN = 0x0004,  // bit 2: 警告变化 (EventData=最新 WarningInfo, 2B)
+    SP_EVENT_ERR = 0x0008,  // bit 3: 错误变化 (EventData=最新 ErrorInfo, 2B)
+    SP_EVENT_BL_STATUS = 0x0010,  // bit 4: Bootloader 状态
+    SP_EVENT_WDG_TIMEOUT = 0x0020,  // bit 5: 看门狗超时
+    SP_EVENT_SYS_READY = 0x0040,  // bit 6: 系统就绪
 } SP_EventCode_t;
 
 /*------------------前向声明------------------*/
@@ -242,7 +240,7 @@ typedef struct SP_Context
 
     /* 事件通知配置 */
     uint8_t  event_enabled;     /* 事件通知开关 */
-    uint8_t  event_source_mask; /* 来源掩码(bit0=模式,bit1=检测,bit2=警告,bit3=错误) */
+    uint16_t event_mask;        /* 事件使能掩码 (bit=1 → 该事件允许发送，直接对应 SP_EventCode_t) */
     uint8_t  event_sn;          /* 事件序列号(0-255,自增) */
     uint8_t  event_target_addr; /* 事件通知目标地址 */
 
@@ -261,104 +259,31 @@ typedef struct SP_Context
 } SP_Context_t;
 
 /*------------------API------------------*/
-
-/// @brief 初始化协议上下文
-/// @param ctx 协议上下文指针
-/// @param device_addr 本设备地址 (1-253)
-/// @param rx_buf 接收环形缓冲区
-/// @param tx_buf 发送环形缓冲区
 void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_buf);
-
-/// @brief 注册变量映射表
-/// @param ctx 协议上下文
-/// @param map 变量信息表 (须按索引顺序排列)
-/// @param count 表条目数
 void SP_RegisterVarMap(SP_Context_t* ctx, const SP_VarInfo_t* map, uint8_t count);
-
-/// @brief 注册命令处理表 (表须按 cmd 升序排列，供二分查找)
-/// @param ctx 协议上下文
-/// @param table 命令信息表
-/// @param count 表条目数
 void SP_RegisterCmdTable(SP_Context_t* ctx, const SP_CmdInfo_t* table, uint8_t count);
 
 /*------------------帧处理------------------*/
-
-/// @brief 处理接收到的单字节，驱动帧解析状态机
-/// @param ctx 协议上下文
-/// @param data 接收到的字节
-/// @return SP_VALID=完整帧 SP_INPROG=等待更多数据 SP_IDLE=空闲 SP_ERR_xxx=错误
 SP_Result_t SP_ProcessByte(SP_Context_t* ctx, uint8_t data);
-
-/// @brief 处理串口接收缓冲中的所有数据 (主循环中调用)
 void SP_Process(SP_Context_t* ctx);
-
-/// @brief 构造并发送一帧协议数据
-/// @param ctx 协议上下文
-/// @param to 目标地址
-/// @param cmd 命令码
-/// @param seqid 序列号
-/// @param data 数据负载
-/// @param len 数据长度
-/// @return 实际写入 Tx 缓冲的字节数
 uint8_t SP_SendFrame(SP_Context_t* ctx, uint8_t to, uint8_t cmd, uint8_t seqid, const uint8_t* data, uint8_t len);
-
-/// @brief 发送 NAK 错误响应帧 (携带当前帧命令码)
-/// @param ctx 协议上下文
-/// @param reason 错误原因码
 void SP_SendNak(SP_Context_t* ctx, uint8_t reason);
 
 /*------------------变量访问------------------*/
-
-/// @brief 通过映射表读取变量 (0=成功)
-/// @param ctx 协议上下文
-/// @param idx 变量索引
-/// @param out 输出缓冲区
-/// @param out_len [in]缓冲区容量 [out]实际写入字节数
-/// @return 0=成功 非0=错误码
 uint8_t SP_ReadVariable(const SP_Context_t* ctx, uint8_t idx, uint8_t* out, uint16_t* out_len);
-
-/// @brief 通过映射表写入变量 (0=成功)
-/// @param ctx 协议上下文
-/// @param idx 变量索引
-/// @param data 待写入数据
-/// @param len 数据长度
-/// @return 0=成功 非0=NAK 原因码
 uint8_t SP_WriteVariable(SP_Context_t* ctx, uint8_t idx, const uint8_t* data, uint16_t len);
 
 /*------------------状态标志------------------*/
-
-/// @brief 获取响应帧状态标志并清除已上报的边沿标志
-/// @param ctx 协议上下文
-/// @return 状态标志位掩码
 SP_StatusFlags_t SP_GetStatusFlags(SP_Context_t* ctx);
 
 /*------------------运行时------------------*/
-
-/// @brief 数据流定时发送 (主循环中调用)
-/// @param ctx 协议上下文
 void SP_StreamProcess(SP_Context_t* ctx);
-
-/// @brief 通信看门狗检查 (主循环中调用)
-/// @param ctx 协议上下文
 void SP_WatchdogCheck(SP_Context_t* ctx);
 
 /*------------------事件通知------------------*/
+void SP_EventNotify(SP_Context_t* ctx, SP_EventCode_t event_code, const uint8_t* event_data, uint8_t event_len);
 
-/// @brief 发送事件通知帧 (0x1E)
-/// @param ctx 协议上下文
-/// @param event_code 事件码 (SP_EventCode_t)
-/// @param event_data 事件数据
-/// @param event_len 事件数据长度
-void SP_EventNotify(SP_Context_t* ctx, uint8_t event_code, const uint8_t* event_data, uint8_t event_len);
-
-/// @brief 修改本设备地址 (配合 MotorID 变量使用)
-/// @param ctx 协议上下文
-/// @param addr 新地址
-void SP_SetDeviceAddr(SP_Context_t* ctx, uint8_t addr);
-
-/// @brief 获取变量类型对应的字节数 (变长类型返回 0)
-/// @param type 变量类型
-/// @return 固定字节数；变长类型返回0
+/*------------------工具函数------------------*/
 uint8_t SP_VarTypeSize(uint8_t type);
 
 #endif /* __SERIAL_PROTOCOL_H */
