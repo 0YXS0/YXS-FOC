@@ -21,7 +21,54 @@ typedef enum __MotorMode
     MM_Error = 0xFF	// 错误
 }MotorMode;	// 电机模式
 
-typedef struct __MotorInfo
+/// @brief 电阻检测状态
+typedef struct _DetectingResistanceInfo
+{
+    int8_t State;
+    int8_t ret;
+    int8_t Dir;
+    uint32_t LoopCount;
+    float DetectingCurrent;
+    float MaxDetectingVoltage;
+} DetectingResistanceInfo_t;
+
+/// @brief 电感检测状态
+typedef struct _DetectingInductanceInfo
+{
+    int8_t State;
+    int8_t ret;
+    int8_t Dir;
+    uint32_t LoopCount;
+    float Current[2];
+    float DetectingVoltage;
+} DetectingInductanceInfo_t;
+
+/// @brief 编码器校准状态
+typedef struct _EncoderCalibrationInfo
+{
+    uint8_t State;
+    int8_t ret;
+    uint32_t LoopCount;
+    int32_t Diff;
+    int32_t StartCount;
+    float AccAngle;
+    float AccCount;
+    float SampleValuesSum;
+    int32_t Count;
+} EncoderCalibrationInfo_t;
+
+/// @brief 抗齿槽校准状态
+typedef struct _AnticoggingCalibrationInfo
+{
+    int8_t ret;
+    uint8_t State;
+    uint32_t LoopCount;
+    uint32_t Index;
+    float Diff;
+    float Increment;
+} AnticoggingCalibrationInfo_t;
+
+typedef struct _MotorInfo
 {
     uint8_t MotorID;    // 电机ID
     uint8_t PolePairs;  // 电机极对数
@@ -88,6 +135,11 @@ typedef struct __MotorInfo
 
     uint8_t Interface4PMode;    // 板载4P接口模式(0=烧录, 1=串口)
 
+    DetectingResistanceInfo_t DetRes;        // 电阻检测状态
+    DetectingInductanceInfo_t DetInd;        // 电感检测状态
+    EncoderCalibrationInfo_t EncCal;         // 编码器校准状态
+    AnticoggingCalibrationInfo_t AntiCogCal; // 抗齿槽校准状态
+
     SP_Context_t sp;			// 串口协议上下文
 }MotorInfo;
 
@@ -99,10 +151,18 @@ void ParkTransf(MotorInfo* info);  //Park变换
 void RevParkTransf(MotorInfo* info);  //逆Park变换
 void SVPWM(MotorInfo* info);    //SVPWM
 void ApplyMotorInfo(MotorInfo* info);  //将电机信息应用到电机
-int8_t DetectingResistance(MotorInfo* info, float DetectingCurrent, float MaxDetectingVoltage, uint8_t Flag);    //检测电机电阻
-int8_t DetectingInductance(MotorInfo* info, float DetectingVoltage, uint8_t Flag);    //检测电机电感
-int8_t EncoderOffsetCalibration(MotorInfo* info, uint8_t Flag);    //编码器校准
-int8_t AnticoggingCalibration(MotorInfo* info, uint8_t Flag);    //抗齿槽力矩校准
+void DetectingResistance_Init(MotorInfo* info, float DetectingCurrent, float MaxDetectingVoltage);    //初始化电阻检测
+int8_t DetectingResistance_Step(MotorInfo* info);   //步进电阻检测
+int8_t DetectingResistance_Exit(MotorInfo* info);   //退出电阻检测
+void DetectingInductance_Init(MotorInfo* info, float DetectingVoltage);    //初始化电感检测
+int8_t DetectingInductance_Step(MotorInfo* info);   //步进电感检测
+int8_t DetectingInductance_Exit(MotorInfo* info);   //退出电感检测
+void EncoderOffsetCalibration_Init(MotorInfo* info);    //初始化编码器校准
+int8_t EncoderOffsetCalibration_Step(MotorInfo* info);   //步进编码器校准
+int8_t EncoderOffsetCalibration_Exit(MotorInfo* info);   //退出编码器校准
+void AnticoggingCalibration_Init(MotorInfo* info);    //初始化抗齿槽校准
+int8_t AnticoggingCalibration_Step(MotorInfo* info);   //步进抗齿槽校准
+int8_t AnticoggingCalibration_Exit(MotorInfo* info);   //退出抗齿槽校准
 void UpdatePIDInfo(MotorInfo* info);    //更新PID参数
 void CheckMotorInfoVality(MotorInfo* info);   //检测电机信息有效性并更新PID参数
 

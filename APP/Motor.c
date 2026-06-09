@@ -208,351 +208,407 @@ void ApplyMotorInfo(MotorInfo* info)
     setPWM(info);   // 设置PWM
 }
 
-/// @brief 检测电机电阻
+/// @brief 初始化电阻检测
 /// @param info 电机信息
 /// @param DetectingCurrent 检测电流(A)
 /// @param MaxDetectingVoltage 最大检测电压(V)
-/// @param Flag 是否初始化参数标志位(0:不初始化, !0:初始化)(主要用于退出检测模式时恢复参数并返回结果)
-/// @return 0:检测未完成 1:检测完成 -1:电压超出限制 -2:电流误差大于10% -3:未知错误 -4:参数错误
-int8_t DetectingResistance(MotorInfo* info, float DetectingCurrent, float MaxDetectingVoltage, uint8_t Flag)
+void DetectingResistance_Init(MotorInfo* info, float DetectingCurrent, float MaxDetectingVoltage)
 {
-    static int8_t State = 0, ret = 0, Dir = 0;
-    static uint32_t LoopCount = 0;  //循环执行次数
+    DetectingResistanceInfo_t* s = &info->DetRes;
+    s->State = 0;
+    s->ret = 0;
+    s->LoopCount = 0;
+    s->DetectingCurrent = DetectingCurrent;
+    s->MaxDetectingVoltage = MaxDetectingVoltage;
+}
 
-    if(Flag)
-    {/// 退出检测模式进行参数恢复
-        if(State != 0)
-            info->Direction = Dir; // 恢复方向
-        State = 0;
-        return ret;
-    }
+/// @brief 步进电阻检测 (在 ISR 中每次调用)
+/// @param info 电机信息
+/// @return 0:检测未完成 1:检测完成 -1:电压超出限制 -2:电流误差大于10% -3:未知错误 -4:参数错误
+int8_t DetectingResistance_Step(MotorInfo* info)
+{
+    DetectingResistanceInfo_t* s = &info->DetRes;
 
-    if(info == NULL) return (ret = -4);
+    if(info == NULL) return (s->ret = -4);
 
-    switch(State)
+    switch(s->State)
     {
     case 0: // 初始化参数
-        LoopCount = 0;
+        s->LoopCount = 0;
         info->Ud = 0.0F;
         info->Uq = 0.0F;
-        Dir = info->Direction;  // 保存方向
+        s->Dir = info->Direction;  // 保存方向
         info->Direction = 1;
         info->Angle = 0.0F;
-        State = 1;
-        ret = 0;
+        s->State = 1;
+        s->ret = 0;
         break;
     case 1:
-        info->Ud += (DETECTINGRESISTANCE_KI * FOC_CONTROL_PERIOD) * (DetectingCurrent - fabsf(info->Ib));   //电压积分
-        if(info->Ud > MaxDetectingVoltage)
+        info->Ud += (DETECTINGRESISTANCE_KI * FOC_CONTROL_PERIOD) * (s->DetectingCurrent - fabsf(info->Ib));   //电压积分
+        if(info->Ud > s->MaxDetectingVoltage)
         {/// 电压超出限制
-            ret = -1;
+            s->ret = -1;
             break;
         }
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue); //计算角度sin
         ApplyMotorInfo(info);   //将电机信息应用到电机
-        if(LoopCount++ >= FOC_CONTROL_FREQ * 6)
+        if(s->LoopCount++ >= FOC_CONTROL_FREQ * 6)
         {/// 到达最大检测时间
-            if((DetectingCurrent - fabsf(info->Ib)) / DetectingCurrent > 0.1F)
+            if((s->DetectingCurrent - fabsf(info->Ib)) / s->DetectingCurrent > 0.1F)
             {
-                ret = -2;   /// 电流误差大于10%
+                s->ret = -2;   /// 电流误差大于10%
             }
             else
             {/// 检测完成
-                info->Resistance = info->Ud / DetectingCurrent;
-                ret = 1;
+                info->Resistance = info->Ud / s->DetectingCurrent;
+                s->ret = 1;
             }
             info->Ud = 0.0F;
             info->Angle = 0.0F;
-            info->Direction = Dir; // 恢复方向
+            info->Direction = s->Dir; // 恢复方向
         }
         break;
     default:
         info->Ud = 0.0F;
-        ret = -3;
+        s->ret = -3;
         break;
     }
-    return ret;
+    return s->ret;
 }
 
-/// @brief 检测电机电感
+/// @brief 退出电阻检测 (恢复状态并返回最终结果)
+/// @param info 电机信息
+/// @return 最终检测结果
+int8_t DetectingResistance_Exit(MotorInfo* info)
+{
+    DetectingResistanceInfo_t* s = &info->DetRes;
+    if(s->State != 0)
+        info->Direction = s->Dir; // 恢复方向
+    s->State = 0;
+    return s->ret;
+}
+
+/// @brief 初始化电感检测
 /// @param info 电机信息
 /// @param DetectingVoltage 检测电压(V)
-/// @param Flag 是否初始化参数标志位(0:不初始化, !0:初始化)(主要用于退出检测模式时恢复参数并返回结果)
-/// @return 0:检测未完成 1:检测完成 -1:未知错误 -2:参数错误
-int8_t DetectingInductance(MotorInfo* info, float DetectingVoltage, uint8_t Flag)
+void DetectingInductance_Init(MotorInfo* info, float DetectingVoltage)
 {
-    static float Current[2] = { 0.0F, 0.0F };
-    static int8_t State = 0, ret = 0, Dir = 0;
-    static uint32_t LoopCount = 0;
+    DetectingInductanceInfo_t* s = &info->DetInd;
+    s->State = 0;
+    s->ret = 0;
+    s->LoopCount = 0;
+    s->Current[0] = 0.0F;
+    s->Current[1] = 0.0F;
+    s->DetectingVoltage = DetectingVoltage;
+}
 
-    if(Flag)
-    {/// 退出检测模式进行参数恢复
-        if(State != 0)
-            info->Direction = Dir; // 恢复方向
-        info->Ud = 0.0F;
-        State = 0;
-        return ret;
-    }
-    if(info == NULL) return (ret = -2);
+/// @brief 步进电感检测 (在 ISR 中每次调用)
+/// @param info 电机信息
+/// @return 0:检测未完成 1:检测完成 -1:未知错误 -2:参数错误
+int8_t DetectingInductance_Step(MotorInfo* info)
+{
+    DetectingInductanceInfo_t* s = &info->DetInd;
 
-    switch(State)
+    if(info == NULL) return (s->ret = -2);
+
+    switch(s->State)
     {
     case 0:/// 初始化参数
-        Current[0] = 0.0F;
-        Current[1] = 0.0F;
-        info->Ud = -DetectingVoltage;
+        s->Current[0] = 0.0F;
+        s->Current[1] = 0.0F;
+        info->Ud = -s->DetectingVoltage;
         info->Uq = 0.0F;
-        Dir = info->Direction;
+        s->Dir = info->Direction;
         info->Direction = 1;
         info->Angle = 0.0F;
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue); //计算角度sin
         ApplyMotorInfo(info);
-        LoopCount = 0;
-        State = 1;
-        ret = 0;
+        s->LoopCount = 0;
+        s->State = 1;
+        s->ret = 0;
         break;
     case 1:
-        if(LoopCount++ & 0x01)
+        if(s->LoopCount++ & 0x01)
         {
-            Current[0] += info->Ib;
-            info->Ud = -DetectingVoltage;
+            s->Current[0] += info->Ib;
+            info->Ud = -s->DetectingVoltage;
         }
         else
         {
-            Current[1] += info->Ib;
-            info->Ud = DetectingVoltage;
+            s->Current[1] += info->Ib;
+            info->Ud = s->DetectingVoltage;
         }
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue); //计算角度sin
         ApplyMotorInfo(info);
-        if(LoopCount >= FOC_CONTROL_FREQ)
+        if(s->LoopCount >= FOC_CONTROL_FREQ)
         {/// 达到最大检测时间
-            float dI_DIV_dt = (Current[1] - Current[0]) / (FOC_CONTROL_PERIOD * (LoopCount + 1));
-            info->Inductance = fabsf(DetectingVoltage / dI_DIV_dt);
+            float dI_DIV_dt = (s->Current[1] - s->Current[0]) / (FOC_CONTROL_PERIOD * (s->LoopCount + 1));
+            info->Inductance = fabsf(s->DetectingVoltage / dI_DIV_dt);
             info->Ud = 0.0F;
-            ret = 1;
+            s->ret = 1;
         }
         break;
     default:
-        ret = -1;
+        s->ret = -1;
         break;
     }
-    return ret;
+    return s->ret;
+}
+
+/// @brief 退出电感检测 (恢复状态并返回最终结果)
+/// @param info 电机信息
+/// @return 最终检测结果
+int8_t DetectingInductance_Exit(MotorInfo* info)
+{
+    DetectingInductanceInfo_t* s = &info->DetInd;
+    if(s->State != 0)
+        info->Direction = s->Dir; // 恢复方向
+    info->Ud = 0.0F;
+    s->State = 0;
+    return s->ret;
 }
 
 #define EOC_NUM 2
 #define CALIBRAATING_SPEED (_2PI * EOC_NUM)
-/// @brief 编码器偏置校准
+/// @brief 初始化编码器校准
 /// @param info 电机信息
-/// @param Flag 是否初始化参数标志位(0:不初始化, !0:初始化)(主要用于退出校准模式时恢复参数并返回结果)
-/// @return 0:校准未完成 1:校准完成 -1:编码器错误 -2:极对数错误 -3:未知错误 -4:参数错误
-int8_t EncoderOffsetCalibration(MotorInfo* info, uint8_t Flag)
+void EncoderOffsetCalibration_Init(MotorInfo* info)
 {
-    static uint8_t state = 0;
-    static int8_t ret = 0;;
-    static uint32_t LoopCount = 0;
-    static int32_t Diff = 0, StartCount = 0;
-    /// @note 校准电压,电机电角度,累计计数,采样时间
-    static float AccAngle = 0.0F, AccCount = 0, SampleValuesSum = 0.0F;
+    EncoderCalibrationInfo_t* s = &info->EncCal;
+    s->State = 0;
+    s->ret = 0;
+    s->LoopCount = 0;
+    s->Diff = 0;
+    s->StartCount = 0;
+    s->AccAngle = 0.0F;
+    s->AccCount = 0;
+    s->SampleValuesSum = 0.0F;
+    s->Count = 0;
+}
 
-    static int32_t count = 0;
+/// @brief 步进编码器校准 (在 ISR 中每次调用)
+/// @param info 电机信息
+/// @return 0:校准未完成 1:校准完成 -1:编码器错误 -2:极对数错误 -3:未知错误 -4:参数错误
+int8_t EncoderOffsetCalibration_Step(MotorInfo* info)
+{
+    EncoderCalibrationInfo_t* s = &info->EncCal;
 
-    if(Flag)
-    {/// 退出校准模式进行参数恢复
-        info->Ud = 0.0F;
-        state = 0;
-        return ret;
-    }
-    if(info == NULL) return (ret = -4);
+    if(info == NULL) return (s->ret = -4);
 
-    switch(state)
+    switch(s->State)
     {
     case 0:
-        ret = 0;
-        state = 0;
+        s->ret = 0;
+        s->State = 0;
         info->Ud = 0.0F;
         info->Direction = CW;
         info->Angle = 0.0F;
-        AccAngle = 0.0F;
-        AccCount = 0;
-        SampleValuesSum = 0.0F;
+        s->AccAngle = 0.0F;
+        s->AccCount = 0;
+        s->SampleValuesSum = 0.0F;
         info->Uq = info->MaxCurrent * info->Resistance * 0.2;
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue); //计算角度sin,cos
         ApplyMotorInfo(info);
-        state = 1;
+        s->State = 1;
         break;
     case 1: /// 先定位1s
-        if(LoopCount++ >= FOC_CONTROL_FREQ)
+        if(s->LoopCount++ >= FOC_CONTROL_FREQ)
         {
-            LoopCount = 0;
-            StartCount = Encoder.AccCount;
-            state = 2;
+            s->LoopCount = 0;
+            s->StartCount = Encoder.AccCount;
+            s->State = 2;
         }
         break;
     case 2: /// 转动8PI
-        AccAngle += CALIBRAATING_SPEED * FOC_CONTROL_PERIOD;
-        info->Angle = fmodf(AccAngle, _2PI);
+        s->AccAngle += CALIBRAATING_SPEED * FOC_CONTROL_PERIOD;
+        info->Angle = fmodf(s->AccAngle, _2PI);
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue); //计算角度sin,cos
         ApplyMotorInfo(info);
-        if(LoopCount % 100 == 0) AccCount += Encoder.AccCount - StartCount;
-        if(++LoopCount >= FOC_CONTROL_FREQ * EOC_NUM)
+        if(s->LoopCount % 100 == 0) s->AccCount += Encoder.AccCount - s->StartCount;
+        if(++s->LoopCount >= FOC_CONTROL_FREQ * EOC_NUM)
         {
-            LoopCount = 0;
-            state = 3;
+            s->LoopCount = 0;
+            s->State = 3;
         }
         break;
     case 3: /// 判断方向与极对数
-        Diff = Encoder.AccCount - StartCount;
-        if(Diff > 100) info->Direction = CW;    // 正转
-        else if(Diff < -100) info->Direction = CCW; // 反转
+        s->Diff = Encoder.AccCount - s->StartCount;
+        if(s->Diff > 100) info->Direction = CW;    // 正转
+        else if(s->Diff < -100) info->Direction = CCW; // 反转
         else
         {// 编码器出错
             info->Direction = 0;
-            ret = -1;
+            s->ret = -1;
         }
-        info->PolePairs = roundf((CALIBRAATING_SPEED * EOC_NUM / _2PI * ENCODER_PULSE) / ABS(Diff));
+        info->PolePairs = roundf((CALIBRAATING_SPEED * EOC_NUM / _2PI * ENCODER_PULSE) / ABS(s->Diff));
         if(info->PolePairs < 1 || info->PolePairs > 30)
         {
-            ret = -2;
+            s->ret = -2;
         }
         info->Angle = 0.0F;
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue); //计算角度sin,cos
         ApplyMotorInfo(info);
-        state = 4;
+        s->State = 4;
         break;
     case 4: /// 定位1s
-        if(LoopCount++ >= FOC_CONTROL_FREQ)
+        if(s->LoopCount++ >= FOC_CONTROL_FREQ)
         {
-            LoopCount = 0;
-            StartCount = Encoder.AccCount;
-            state = 5;
+            s->LoopCount = 0;
+            s->StartCount = Encoder.AccCount;
+            s->State = 5;
         }
         break;
     case 5: /// 偏置校准与误差估计--正转
-        AccAngle += CALIBRAATING_SPEED * FOC_CONTROL_PERIOD;
-        info->Angle = fmodf(AccAngle, _2PI);
+        s->AccAngle += CALIBRAATING_SPEED * FOC_CONTROL_PERIOD;
+        info->Angle = fmodf(s->AccAngle, _2PI);
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue);    //计算角度sin
         ApplyMotorInfo(info);
 
-        if(LoopCount % 10 == 0)
+        if(s->LoopCount % 10 == 0)
         {
-            int32_t RefCount = ((float)ENCODER_PULSE / (float)info->PolePairs) * (AccAngle / _2PI); // 计算理想值
-            SampleValuesSum += Encoder.AccCount - StartCount - RefCount;    // 计算实际至于理想值的差
-            count++;
+            int32_t RefCount = ((float)ENCODER_PULSE / (float)info->PolePairs) * (s->AccAngle / _2PI); // 计算理想值
+            s->SampleValuesSum += Encoder.AccCount - s->StartCount - RefCount;    // 计算实际至于理想值的差
+            s->Count++;
         }
 
-        if(++LoopCount >= FOC_CONTROL_FREQ / EOC_NUM * info->PolePairs)
+        if(++s->LoopCount >= FOC_CONTROL_FREQ / EOC_NUM * info->PolePairs)
         {/// 电机转动一圈
-            LoopCount = 0;
-            state = 6;
+            s->LoopCount = 0;
+            s->State = 6;
         }
         break;
     case 6: /// 定位1s
-        if(LoopCount++ >= FOC_CONTROL_FREQ)
+        if(s->LoopCount++ >= FOC_CONTROL_FREQ)
         {
-            LoopCount = 0;
-            StartCount = Encoder.AccCount;
-            state = 7;
+            s->LoopCount = 0;
+            s->StartCount = Encoder.AccCount;
+            s->State = 7;
         }
         break;
     case 7: /// 偏置校准与误差估计--反转
-        AccAngle -= CALIBRAATING_SPEED * FOC_CONTROL_PERIOD;
-        info->Angle = fmodf(AccAngle, _2PI);
+        s->AccAngle -= CALIBRAATING_SPEED * FOC_CONTROL_PERIOD;
+        info->Angle = fmodf(s->AccAngle, _2PI);
         fast_sin_cos(info->Angle, &info->sinValue, &info->cosValue);    //计算角度sin
         ApplyMotorInfo(info);
 
-        if(LoopCount % 10 == 0)
+        if(s->LoopCount % 10 == 0)
         {
-            int32_t RefCount = ((float)ENCODER_PULSE / (float)info->PolePairs) * (AccAngle / _2PI); // 计算理想值
-            SampleValuesSum += Encoder.AccCount - StartCount - RefCount;    // 计算实际至于理想值的差
-            count++;
+            int32_t RefCount = ((float)ENCODER_PULSE / (float)info->PolePairs) * (s->AccAngle / _2PI); // 计算理想值
+            s->SampleValuesSum += Encoder.AccCount - s->StartCount - RefCount;    // 计算实际至于理想值的差
+            s->Count++;
         }
 
-        if(++LoopCount >= FOC_CONTROL_FREQ / EOC_NUM * info->PolePairs)
+        if(++s->LoopCount >= FOC_CONTROL_FREQ / EOC_NUM * info->PolePairs)
         {/// 电机转动一圈
-            LoopCount = 0;
-            state = 8;
+            s->LoopCount = 0;
+            s->State = 8;
         }
         break;
     case 8:
-        Encoder.OffsetCount = (SampleValuesSum / (FOC_CONTROL_FREQ / EOC_NUM * info->PolePairs * 10 * 2));
+        Encoder.OffsetCount = (s->SampleValuesSum / (FOC_CONTROL_FREQ / EOC_NUM * info->PolePairs * 10 * 2));
         Encoder.OffsetCount %= ENCODER_PULSE / info->PolePairs;
         if(Encoder.OffsetCount < 0) Encoder.OffsetCount += ENCODER_PULSE / info->PolePairs;
         if(Encoder.OffsetCount < ENCODER_PULSE / info->PolePairs / 2)
             Encoder.OffsetCount += ENCODER_PULSE / info->PolePairs;
         if(!(info->PolePairs & 0x01)) Encoder.OffsetCount += ENCODER_PULSE / info->PolePairs / 2;
 
-        LoopCount = 0;
-        ret = 1;
+        s->LoopCount = 0;
+        s->ret = 1;
         break;
     default:
-        ret = -3;
+        s->ret = -3;
         break;
     }
-    return ret;
+    return s->ret;
 }
 
-/// @brief 抗齿槽力矩校准
+/// @brief 退出编码器校准 (恢复状态并返回最终结果)
 /// @param info 电机信息
-/// @param Flag 是否初始化参数标志位(0:不初始化, !0:初始化)(主要用于退出校准模式时恢复参数并返回结果)
-/// @return 0:校准未完成 1:校准完成 -1:校准超时 -2:未知错误
-int8_t AnticoggingCalibration(MotorInfo* info, uint8_t Flag)
+/// @return 最终校准结果
+int8_t EncoderOffsetCalibration_Exit(MotorInfo* info)
 {
-    static int8_t ret = 0;
-    static uint8_t State = 0;
-    static uint32_t index = 0, LoopCount = 0;
-    static float Diff = 0.0F, Increment = 0.0F;
+    EncoderCalibrationInfo_t* s = &info->EncCal;
+    info->Ud = 0.0F;
+    s->State = 0;
+    return s->ret;
+}
 
-    if(Flag)
-    {
-        State = 0;
-        return ret;
-    }
-    if(info == NULL) return (ret = -3);
+/// @brief 初始化抗齿槽校准
+/// @param info 电机信息
+void AnticoggingCalibration_Init(MotorInfo* info)
+{
+    AnticoggingCalibrationInfo_t* s = &info->AntiCogCal;
+    s->State = 0;
+    s->ret = 0;
+    s->LoopCount = 0;
+    s->Index = 0;
+    s->Diff = 0.0F;
+    s->Increment = 0.0F;
+}
 
-    switch(State)
+/// @brief 步进抗齿槽校准 (在 ISR 中每次调用)
+/// @param info 电机信息
+/// @return 0:校准未完成 1:校准完成 -1:校准超时 -2:未知错误
+int8_t AnticoggingCalibration_Step(MotorInfo* info)
+{
+    AnticoggingCalibrationInfo_t* s = &info->AntiCogCal;
+
+    if(info == NULL) return (s->ret = -3);
+
+    switch(s->State)
     {
     case 0:
-        ret = 0;
-        index = 0;
-        LoopCount = 0;
-        Diff = 0.0F;
+        s->ret = 0;
+        s->Index = 0;
+        s->LoopCount = 0;
+        s->Diff = 0.0F;
         info->AnticoggingCalibratedFlag = 0;
-        Increment = _2PI / ANTICOGING_TABLE_NUM;    // 每次增加的角度
+        s->Increment = _2PI / ANTICOGING_TABLE_NUM;    // 每次增加的角度
         info->TargetAngle = Encoder.AccAngle - ((float)Encoder.RawCount / ENCODER_PULSE * _2PI);  // 让电机处于编码器的零点
-        State = 1;
+        s->State = 1;
         break;
     case 1:/// 正转一圈
-        Diff = info->TargetAngle - Encoder.AccAngle; // 计算角度差
-        if(fabsf(Diff) < Increment / 5.0F && fabsf(Encoder.Speed) < 0.15F)
+        s->Diff = info->TargetAngle - Encoder.AccAngle; // 计算角度差
+        if(fabsf(s->Diff) < s->Increment / 5.0F && fabsf(Encoder.Speed) < 0.15F)
         {/// 到达目标位置
-            info->AnticogongTorqueTable[index++] = info->PIDInfoSpeed.integral * info->PIDInfoSpeed.Ki; // 记录校准力矩
-            Log_Printf("index:%d, Torque:%.6f\n", index - 1, info->AnticogongTorqueTable[index - 1]);    // 打印校准力矩
-            info->TargetAngle += Increment;  // 下一个目标位置
-            LoopCount = 0;  // 重置计数
+            info->AnticogongTorqueTable[s->Index++] = info->PIDInfoSpeed.integral * info->PIDInfoSpeed.Ki; // 记录校准力矩
+            Log_Printf("index:%d, Torque:%.6f\n", s->Index - 1, info->AnticogongTorqueTable[s->Index - 1]);    // 打印校准力矩
+            info->TargetAngle += s->Increment;  // 下一个目标位置
+            s->LoopCount = 0;  // 重置计数
         }
         else
         {/// 未到达目标位置
-            LoopCount++;
+            s->LoopCount++;
         }
-        if(LoopCount > FOC_CONTROL_FREQ * 60)
+        if(s->LoopCount > FOC_CONTROL_FREQ * 60)
         {/// 超时
-            ret = -1;
+            s->ret = -1;
         }
-        if(index >= ANTICOGING_TABLE_NUM)  // 正转校准完成
+        if(s->Index >= ANTICOGING_TABLE_NUM)  // 正转校准完成
         {
-            index = ANTICOGING_TABLE_NUM - 1;
-            LoopCount = 0;
-            State = 2;
+            s->Index = ANTICOGING_TABLE_NUM - 1;
+            s->LoopCount = 0;
+            s->State = 2;
         }
         break;
     case 2:
-        ret = 1;
+        s->ret = 1;
         break;
     default:
-        ret = -2;
+        s->ret = -2;
         break;
     }
-    return ret;
+    return s->ret;
+}
+
+/// @brief 退出抗齿槽校准 (恢复状态并返回最终结果)
+/// @param info 电机信息
+/// @return 最终校准结果
+int8_t AnticoggingCalibration_Exit(MotorInfo* info)
+{
+    AnticoggingCalibrationInfo_t* s = &info->AntiCogCal;
+    s->State = 0;
+    return s->ret;
 }
 
 /// @brief 更新PID参数
