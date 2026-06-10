@@ -439,40 +439,49 @@ void SP_RegisterCmdTable(SP_Context_t* ctx, const SP_CmdInfo_t* table, uint8_t c
 
 /*------------------事件通知------------------*/
 
-/// @brief 发送事件通知帧 (含掩码过滤和去抖)
+/// @brief 触发事件通知 (ISR 安全，仅写入槽位，不直接发帧)
 /// @param ctx 协议上下文
-/// @param event_code 事件码 (uint16_t 位掩码, 直接对应 SP_EventCode_t)
+/// @param event_code 事件码 (SP_EventCode_t 位掩码)
 /// @param event_data 事件数据
 /// @param event_len 事件数据长度
 void SP_EventNotify(SP_Context_t* ctx, SP_EventCode_t event_code, const uint8_t* event_data, uint8_t event_len)
 {
     if(!ctx->event_enabled) return;
-
-    /* 事件掩码过滤: event_code 本身即掩码位, 直接按位比较 */
     if(!(ctx->event_mask & event_code)) return;
 
-    /* 去抖: 默认 50ms, 特殊事件可在此覆盖 */
+    uint8_t idx = __builtin_ctz(event_code);
+    if(idx >= 16) return;
+    if(event_len > SP_EVENT_DATA_MAX_LEN) event_len = SP_EVENT_DATA_MAX_LEN;
+
+    SP_EventSlot_t* s = &ctx->event_slots[idx];
+
+    s->event_code = event_code;
+    memcpy(s->event_data, event_data, event_len);
+    s->event_len = event_len;
+    s->dirty = 1;
+}
+
+/// @brief 刷新事件通知 (主循环调用，发送所有脏槽位)
+/// @param ctx 协议上下文
+void SP_FlushEvents(SP_Context_t* ctx)
+{
+    if(!ctx->event_enabled) return;
+
+    for(uint8_t i = 0; i < 16; i++)
     {
-        uint8_t db_ms = 50;
+        SP_EventSlot_t* s = &ctx->event_slots[i];
+        if(!s->dirty) continue;
+        if(!(ctx->event_mask & s->event_code)) { s->dirty = 0; continue; }
 
-        if(db_ms > 0)
-        {
-            static SP_Time_t last_send[16];
-            uint8_t idx = __builtin_ctz(event_code);
-            SP_Time_t now = ctx->get_time_fn( );
-            if(now - last_send[idx] < db_ms) return;
-            last_send[idx] = now;
-        }
+        uint8_t data[3 + SP_EVENT_DATA_MAX_LEN];
+        data[0] = (uint8_t)(s->event_code & 0xFF);
+        data[1] = (uint8_t)(s->event_code >> 8);
+        data[2] = ctx->event_sn++;
+        memcpy(&data[3], s->event_data, s->event_len);
+
+        SP_SendFrame(ctx, ctx->event_target_addr, SP_CMD_EVENT_NOTIFY, 0, data, (uint8_t)(3 + s->event_len));
+        s->dirty = 0;
     }
-
-    uint8_t data[3 + 8];
-    if(event_len > 8) event_len = 8;
-    data[0] = (uint8_t)(event_code & 0xFF);     // 事件码低字节
-    data[1] = (uint8_t)(event_code >> 8);       // 事件码高字节
-    data[2] = ctx->event_sn++;                   // 序列号
-    if(event_len > 0) memcpy(&data[3], event_data, event_len);
-
-    SP_SendFrame(ctx, ctx->event_target_addr, SP_CMD_EVENT_NOTIFY, 0, data, (uint8_t)(3 + event_len));
 }
 
 /*------------------公共访问器------------------*/

@@ -91,6 +91,34 @@ typedef enum _LogIndex
     LogIndex_Start = 1, // 系统启动
     LogIndex_Error_EncoderRead, // 编码器读取错误
     LogIndex_Error_Unknown, // 未知错误
+    // 电阻检测
+    LogIndex_DetRes_Start,
+    LogIndex_DetRes_Success,
+    LogIndex_DetRes_Interrupted,
+    LogIndex_DetRes_OverVoltage,
+    LogIndex_DetRes_LargeCurrent,
+    LogIndex_DetRes_Unknown,
+    // 电感检测
+    LogIndex_DetInd_Start,
+    LogIndex_DetInd_Success,
+    LogIndex_DetInd_Interrupted,
+    LogIndex_DetInd_Unknown,
+    // 编码器校准
+    LogIndex_EncCal_Start,
+    LogIndex_EncCal_Success,
+    LogIndex_EncCal_Interrupted,
+    LogIndex_EncCal_EncoderError,
+    LogIndex_EncCal_PolePairsError,
+    LogIndex_EncCal_Unknown,
+    // 抗齿槽校准
+    LogIndex_AntiCogCal_Start,
+    LogIndex_AntiCogCal_Success,
+    LogIndex_AntiCogCal_Interrupted,
+    LogIndex_AntiCogCal_Overtime,
+    LogIndex_AntiCogCal_Unknown,
+    LogIndex_Warn_Changed,   // 警告状态变化
+    LogIndex_Error_Changed,  // 错误状态变化
+    LogIndex_Wdg_Timeout,    // 通信看门狗超时
 
     /**********************************内置索引**********************************/
     _LogIndex_None = 0xFF,  // 无效日志标志

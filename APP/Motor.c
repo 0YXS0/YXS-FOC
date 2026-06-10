@@ -647,6 +647,9 @@ void UpdatePIDInfo(MotorInfo* info)
 /// @param info 电机信息
 void CheckMotorInfoVality(MotorInfo* info)
 {
+    WarningType oldWarn = info->WarningInfo;
+    ErrorType   oldErr  = info->ErrorInfo;
+
     // 检查极对数
     if(info->PolePairs < 1 || info->PolePairs > 30)
     {/// 极对数错误
@@ -764,6 +767,21 @@ void CheckMotorInfoVality(MotorInfo* info)
     else if(info->WarningInfo == Warning_TemperatureHigh)
     {
         info->WarningInfo = Warning_Null;
+    }
+
+    /* 警告变化时记录日志并触发事件 */
+    if(info->WarningInfo != oldWarn)
+    {
+        uint16_t w = (uint16_t)info->WarningInfo;
+        Log_WarnWithParam(LogIndex_Warn_Changed, &w);
+        SP_EventNotify(&info->sp, SP_EVENT_WARN, (uint8_t*)&w, 2);
+    }
+    /* 错误变化时记录日志并触发事件 */
+    if(info->ErrorInfo != oldErr)
+    {
+        uint16_t e = (uint16_t)info->ErrorInfo;
+        Log_ErrorWithParam(LogIndex_Error_Changed, &e);
+        SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&e, 2);
     }
 }
 

@@ -143,28 +143,28 @@ typedef struct _MotorInfo
     SP_Context_t sp;			// 串口协议上下文
 }MotorInfo;
 
-void OpenPWM(void); //开启PWM
-void ClosePWM(void);    //关闭PWM
-void ClarkeTransf(MotorInfo* info);    //Clarke变换
-void RevClarkeTransf(MotorInfo* info);    //逆Clarke变换  
-void ParkTransf(MotorInfo* info);  //Park变换  
-void RevParkTransf(MotorInfo* info);  //逆Park变换
-void SVPWM(MotorInfo* info);    //SVPWM
-void ApplyMotorInfo(MotorInfo* info);  //将电机信息应用到电机
-void DetectingResistance_Init(MotorInfo* info, float DetectingCurrent, float MaxDetectingVoltage);    //初始化电阻检测
-int8_t DetectingResistance_Step(MotorInfo* info);   //步进电阻检测
-int8_t DetectingResistance_Exit(MotorInfo* info);   //退出电阻检测
-void DetectingInductance_Init(MotorInfo* info, float DetectingVoltage);    //初始化电感检测
-int8_t DetectingInductance_Step(MotorInfo* info);   //步进电感检测
-int8_t DetectingInductance_Exit(MotorInfo* info);   //退出电感检测
-void EncoderOffsetCalibration_Init(MotorInfo* info);    //初始化编码器校准
-int8_t EncoderOffsetCalibration_Step(MotorInfo* info);   //步进编码器校准
-int8_t EncoderOffsetCalibration_Exit(MotorInfo* info);   //退出编码器校准
-void AnticoggingCalibration_Init(MotorInfo* info);    //初始化抗齿槽校准
-int8_t AnticoggingCalibration_Step(MotorInfo* info);   //步进抗齿槽校准
-int8_t AnticoggingCalibration_Exit(MotorInfo* info);   //退出抗齿槽校准
-void UpdatePIDInfo(MotorInfo* info);    //更新PID参数
-void CheckMotorInfoVality(MotorInfo* info);   //检测电机信息有效性并更新PID参数
+void OpenPWM(void);
+void ClosePWM(void);
+void ClarkeTransf(MotorInfo* info);
+void RevClarkeTransf(MotorInfo* info);
+void ParkTransf(MotorInfo* info);
+void RevParkTransf(MotorInfo* info);
+void SVPWM(MotorInfo* info);
+void ApplyMotorInfo(MotorInfo* info);
+void DetectingResistance_Init(MotorInfo* info, float DetectingCurrent, float MaxDetectingVoltage);
+int8_t DetectingResistance_Step(MotorInfo* info);
+int8_t DetectingResistance_Exit(MotorInfo* info);
+void DetectingInductance_Init(MotorInfo* info, float DetectingVoltage);
+int8_t DetectingInductance_Step(MotorInfo* info);
+int8_t DetectingInductance_Exit(MotorInfo* info);
+void EncoderOffsetCalibration_Init(MotorInfo* info);
+int8_t EncoderOffsetCalibration_Step(MotorInfo* info);
+int8_t EncoderOffsetCalibration_Exit(MotorInfo* info);
+void AnticoggingCalibration_Init(MotorInfo* info);
+int8_t AnticoggingCalibration_Step(MotorInfo* info);
+int8_t AnticoggingCalibration_Exit(MotorInfo* info);
+void UpdatePIDInfo(MotorInfo* info);
+void CheckMotorInfoVality(MotorInfo* info);
 
 #endif // __MOTOR_H
 

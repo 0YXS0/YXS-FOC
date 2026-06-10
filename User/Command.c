@@ -799,6 +799,9 @@ static void sp_watchdog_trigger(const SP_Context_t* ctx)
 
     default: break;
     }
+
+    Log_Error(LogIndex_Wdg_Timeout);
+    { uint8_t reason = 0; SP_EventNotify((SP_Context_t*)ctx, SP_EVENT_WDG_TIMEOUT, &reason, 1); }
 }
 
 /*------------------命令表------------------*/

@@ -13,6 +13,7 @@
 #define SP_DUP_DETECT_SLOTS   4     // 重复帧检测槽位数 (发送者地址 + 序列号 + 命令字)
 #define SP_MAX_STREAM_VARS    64    // 最大数据流变量数 (受限于帧数据长度和状态标志占用)
 #define SP_RECEIVE_TIMEOUT_MS 100   // 接收超时 (ms)，超过则丢弃未完成帧
+#define SP_EVENT_DATA_MAX_LEN 2     // 事件数据最大长度 (字节)
 
 /*------------------响应帧状态标志 (Data 首字节)------------------*/
 typedef uint8_t SP_StatusFlags_t;
@@ -143,13 +144,22 @@ typedef enum _SP_Result
 typedef enum _SP_EventCode
 {
     SP_EVENT_MODE_SWITCH = 0x0001,  // bit 0: 模式切换
-    SP_EVENT_DET_COMPLETE = 0x0002,  // bit 1: 参数检测完成
-    SP_EVENT_WARN = 0x0004,  // bit 2: 警告变化 (EventData=最新 WarningInfo, 2B)
-    SP_EVENT_ERR = 0x0008,  // bit 3: 错误变化 (EventData=最新 ErrorInfo, 2B)
-    SP_EVENT_BL_STATUS = 0x0010,  // bit 4: Bootloader 状态
+    SP_EVENT_DET = 0x0002,          // bit 1: 参数检测事件（完成/失败/中断）
+    SP_EVENT_WARN = 0x0004,         // bit 2: 警告变化
+    SP_EVENT_ERR = 0x0008,          // bit 3: 错误变化
+    SP_EVENT_BL_STATUS = 0x0010,    // bit 4: Bootloader 状态
     SP_EVENT_WDG_TIMEOUT = 0x0020,  // bit 5: 看门狗超时
-    SP_EVENT_SYS_READY = 0x0040,  // bit 6: 系统就绪
+    SP_EVENT_SYS_READY = 0x0040,    // bit 6: 系统就绪
 } SP_EventCode_t;
+
+/// @brief 事件槽位
+typedef struct _SP_EventSlot
+{
+    uint16_t event_code;    // 事件码 (SP_EventCode_t 位掩码)
+    uint8_t  event_data[SP_EVENT_DATA_MAX_LEN]; // 事件数据
+    uint8_t  event_len;     // 实际数据长度
+    uint8_t  dirty;         // 脏标志: 1=待发送
+} SP_EventSlot_t;
 
 /*------------------前向声明------------------*/
 typedef struct SP_Context SP_Context_t;
@@ -243,7 +253,7 @@ typedef struct SP_Context
     uint16_t event_mask;        /* 事件使能掩码 (bit=1 → 该事件允许发送，直接对应 SP_EventCode_t) */
     uint8_t  event_sn;          /* 事件序列号(0-255,自增) */
     uint8_t  event_target_addr; /* 事件通知目标地址 */
-
+    SP_EventSlot_t event_slots[16]; /* 事件槽位 (按 bit 位索引，ISR 写入，主循环发送) */
 
     /* 注册表 */
     const SP_VarInfo_t* var_map;   /* 变量映射表 */
@@ -282,6 +292,7 @@ void SP_WatchdogCheck(SP_Context_t* ctx);
 
 /*------------------事件通知------------------*/
 void SP_EventNotify(SP_Context_t* ctx, SP_EventCode_t event_code, const uint8_t* event_data, uint8_t event_len);
+void SP_FlushEvents(SP_Context_t* ctx);   // 主循环调用，发送所有脏槽位
 
 /*------------------工具函数------------------*/
 uint8_t SP_VarTypeSize(uint8_t type);
