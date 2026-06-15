@@ -643,145 +643,218 @@ void UpdatePIDInfo(MotorInfo* info)
         info->PIDInfoPosition.maxIntegral = info->PIDInfoPosition.maxOutput * _2_DIV_3 / ABS(info->PIDInfoPosition.Ki);
 }
 
-/// @brief 检测电机信息有效性
-/// @param info 电机信息
-void CheckMotorInfoVality(MotorInfo* info)
+/// @brief 迟滞更新函数
+/// @param h 迟滞结构体指针
+/// @param abnormal 是否异常 (1:异常, 0:正常)
+/// @param assert_thresh 断言阈值 (达到该值后 state=1)
+/// @param deassert_thresh 解除断言阈值 (达到该值后 state=0)
+static void hysteresis_update(Hysteresis_t* h, uint8_t abnormal, uint16_t assert_thresh, uint16_t deassert_thresh)
 {
-    WarningType oldWarn = info->WarningInfo;
-    ErrorType   oldErr  = info->ErrorInfo;
+    if(abnormal)
+    {
+        if(!h->state) { h->count++; if(h->count >= assert_thresh) { h->state = 1; h->count = 0; } }
+        else h->count = 0;
+    }
+    else
+    {
+        if(h->state) { h->count++; if(h->count >= deassert_thresh) { h->state = 0; h->count = 0; } }
+        else h->count = 0;
+    }
+}
 
-    // 检查极对数
-    if(info->PolePairs < 1 || info->PolePairs > 30)
-    {/// 极对数错误
-        if(info->CurMode != MM_EncoderCalibration && info->NextMode != MM_EncoderCalibration)
-            info->NextMode = MM_Error;
-        if(info->ErrorInfo == Error_Null)
-            info->ErrorInfo = Error_PolePairsError;
-        return;
-    }
-    else if(info->ErrorInfo == Error_PolePairsError)
-    {
-        info->NextMode = MM_NULL;
-        info->ErrorInfo = Error_Null;
-    }
+/// @brief 错误检测与监控 (标志位设立时立即写入日志)
+/// @param info 电机信息
+void ErrorMonitor_Update(MotorInfo* info)
+{
+    ErrorMonitor_t* em = &info->em;
 
-    // 检查电阻
-    if(info->Resistance < 0.01F || info->Resistance > 30.0F)
-    {/// 电阻错误
-        if(info->CurMode != MM_DetectingResistance && info->NextMode != MM_DetectingResistance)
-            info->NextMode = MM_Error;
-        if(info->ErrorInfo == Error_Null)
-            info->ErrorInfo = Error_ResistanceError;
-        return;
-    }
-    if(info->ErrorInfo == Error_ResistanceError)
-    {
-        info->NextMode = MM_NULL;
-        info->ErrorInfo = Error_Null;
-    }
+    /* 入口数据快照，避免 ISR 修改导致的撕裂读 */
+    float iqSnap = info->Iq;
+    float udcSnap = info->Udc;
+    float tempSnap = info->Temp;
+    float iqAbs = fabsf(iqSnap);
 
-    // 检查电感
-    if(info->Inductance < 0.0001F || info->Inductance > 1.0F)
+    /* ===== 静态参数检测 (间隔执行，约 100ms 一次) ===== */
+    if(++em->static_check_counter >= STATIC_CHECK_INTERVAL)
     {
-        if(info->CurMode != MM_DetectingInductance && info->NextMode != MM_DetectingInductance)
-            info->NextMode = MM_Error;
-        if(info->ErrorInfo == Error_Null)
-            info->ErrorInfo = Error_InductanceError;
-        return;
-    }
-    else if(info->ErrorInfo == Error_InductanceError)
-    {
-        info->NextMode = MM_NULL;
-        info->ErrorInfo = Error_Null;
-    }
-    // 检查转向
-    if(info->Direction != CW && info->Direction != CCW)
-    {
-        if(info->CurMode != MM_EncoderCalibration && info->NextMode != MM_EncoderCalibration)
-            info->NextMode = MM_Error;
-        if(info->ErrorInfo == Error_Null)
-            info->ErrorInfo = Error_DirectionError;
-        return;
-    }
-    else if(info->ErrorInfo == Error_DirectionError)
-    {
-        info->NextMode = MM_NULL;
-        info->ErrorInfo = Error_Null;
-    }
+        em->static_check_counter = 0;
 
-    // 低压检测
-    if(info->Udc < 11.10F) // 电源电压低于11.10V
-    {
-        info->NextMode = MM_Error;
-        if(info->ErrorInfo == Error_Null)
-            info->ErrorInfo = Error_PowerLowVoltage;
-        return;
-    }
-    else if(info->ErrorInfo == Error_PowerLowVoltage)
-    {
-        info->NextMode = MM_NULL;
-        info->ErrorInfo = Error_Null;
-    }
-    // 低压警告
-    if(info->Udc < 11.40F)
-    {
-        info->WarningInfo = Warning_PowerLowVoltage;
-    }
-    else if(info->WarningInfo == Warning_PowerLowVoltage)
-    {
-        info->WarningInfo = Warning_Null;
-    }
+        // 极对数
+        {
+            uint8_t old = info->ErrorInfo.bits.PolePairs;
+            if(info->PolePairs < 1 || info->PolePairs > MAX_POLEPAIRS)
+            {
+                if(info->CurMode != MM_EncoderCalibration && info->NextMode != MM_EncoderCalibration)
+                    info->NextMode = MM_Error;
+                info->ErrorInfo.bits.PolePairs = 1;
+            }
+            else
+                info->ErrorInfo.bits.PolePairs = 0;
+            if(info->ErrorInfo.bits.PolePairs && !old)
+            {
+                Log_ErrorWithParam(LogIndex_Err_PolePairs, &info->ErrorInfo.us);
+                SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+            }
+        }
 
-    // 高压检测
-    if(info->Udc > 16.80F)    // 电源电压高于16.80V
-    {
-        info->NextMode = MM_Error;
-        if(info->ErrorInfo == Error_Null)
-            info->ErrorInfo = Error_PowerHighVoltage;
-        return;
-    }
-    else if(info->ErrorInfo == Error_PowerHighVoltage)
-    {
-        info->NextMode = MM_NULL;
-        info->ErrorInfo = Error_Null;
-    }
-    // 高温警告
-    if(info->Temp > 65)
-    {
-        info->NextMode = MM_Error;
-        if(info->ErrorInfo == Error_Null)
-            info->ErrorInfo = Error_TemperatureHigh;
-        return;
-    }
-    else if(info->ErrorInfo == Error_TemperatureHigh)
-    {
-        info->NextMode = MM_NULL;
-        info->ErrorInfo = Error_Null;
+        // 电阻
+        {
+            uint8_t old = info->ErrorInfo.bits.Resistance;
+            if(info->Resistance < 0.01F || info->Resistance > 30.0F)
+            {
+                if(info->CurMode != MM_DetectingResistance && info->NextMode != MM_DetectingResistance)
+                    info->NextMode = MM_Error;
+                info->ErrorInfo.bits.Resistance = 1;
+            }
+            else
+                info->ErrorInfo.bits.Resistance = 0;
+            if(info->ErrorInfo.bits.Resistance && !old)
+            {
+                Log_ErrorWithParam(LogIndex_Err_Resistance, &info->ErrorInfo.us);
+                SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+            }
+        }
+
+        // 电感
+        {
+            uint8_t old = info->ErrorInfo.bits.Inductance;
+            if(info->Inductance < 0.0001F || info->Inductance > 1.0F)
+            {
+                if(info->CurMode != MM_DetectingInductance && info->NextMode != MM_DetectingInductance)
+                    info->NextMode = MM_Error;
+                info->ErrorInfo.bits.Inductance = 1;
+            }
+            else
+                info->ErrorInfo.bits.Inductance = 0;
+            if(info->ErrorInfo.bits.Inductance && !old)
+            {
+                Log_ErrorWithParam(LogIndex_Err_Inductance, &info->ErrorInfo.us);
+                SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+            }
+        }
+
+        // 转向
+        {
+            uint8_t old = info->ErrorInfo.bits.Direction;
+            if(info->Direction != CW && info->Direction != CCW)
+            {
+                if(info->CurMode != MM_EncoderCalibration && info->NextMode != MM_EncoderCalibration)
+                    info->NextMode = MM_Error;
+                info->ErrorInfo.bits.Direction = 1;
+            }
+            else
+                info->ErrorInfo.bits.Direction = 0;
+            if(info->ErrorInfo.bits.Direction && !old)
+            {
+                Log_ErrorWithParam(LogIndex_Err_Direction, &info->ErrorInfo.us);
+                SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+            }
+        }
     }
 
-    // 高温警告
-    if(info->Temp > 55)
+    /* ===== 运行时异常检测 (带迟滞，标志设立时立即记日志) ===== */
+
+    // 电源低压 (错误)
     {
-        info->WarningInfo = Warning_TemperatureHigh;
+        uint8_t old = info->ErrorInfo.bits.PowerLowVoltage;
+        hysteresis_update(&em->power_low, udcSnap < ERR_VOLTAGE_LOW, HYST_ASSERT_POWER, HYST_DEASSERT_POWER);
+        info->ErrorInfo.bits.PowerLowVoltage = em->power_low.state;
+        info->NextMode = em->power_low.state ? MM_Error : info->NextMode;
+        if(info->ErrorInfo.bits.PowerLowVoltage && !old)
+        {
+            Log_ErrorWithParam(LogIndex_Err_PowerLowVoltage, &info->ErrorInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+        }
     }
-    else if(info->WarningInfo == Warning_TemperatureHigh)
+    // 低压警告 (带迟滞)
     {
-        info->WarningInfo = Warning_Null;
+        uint8_t old = info->WarningInfo.bits.PowerLowVoltage;
+        hysteresis_update(&em->warn_power_low, udcSnap < WARN_VOLTAGE_LOW, HYST_ASSERT_WARN_POWER, HYST_DEASSERT_WARN_POWER);
+        info->WarningInfo.bits.PowerLowVoltage = em->warn_power_low.state;
+        if(info->WarningInfo.bits.PowerLowVoltage && !old)
+        {
+            Log_WarnWithParam(LogIndex_Warn_PowerLowVoltage, &info->WarningInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_WARN, (uint8_t*)&info->WarningInfo.us, 2);
+        }
     }
 
-    /* 警告变化时记录日志并触发事件 */
-    if(info->WarningInfo != oldWarn)
+    // 电源高压 (错误)
     {
-        uint16_t w = (uint16_t)info->WarningInfo;
-        Log_WarnWithParam(LogIndex_Warn_Changed, &w);
-        SP_EventNotify(&info->sp, SP_EVENT_WARN, (uint8_t*)&w, 2);
+        uint8_t old = info->ErrorInfo.bits.PowerHighVoltage;
+        hysteresis_update(&em->power_high, udcSnap > ERR_VOLTAGE_HIGH, HYST_ASSERT_POWER, HYST_DEASSERT_POWER);
+        info->ErrorInfo.bits.PowerHighVoltage = em->power_high.state;
+        info->NextMode = em->power_high.state ? MM_Error : info->NextMode;
+        if(info->ErrorInfo.bits.PowerHighVoltage && !old)
+        {
+            Log_ErrorWithParam(LogIndex_Err_PowerHighVoltage, &info->ErrorInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+        }
     }
-    /* 错误变化时记录日志并触发事件 */
-    if(info->ErrorInfo != oldErr)
+    // 高压警告 (带迟滞) — 新增
     {
-        uint16_t e = (uint16_t)info->ErrorInfo;
-        Log_ErrorWithParam(LogIndex_Error_Changed, &e);
-        SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&e, 2);
+        uint8_t old = info->WarningInfo.bits.PowerHighVoltage;
+        hysteresis_update(&em->warn_power_high, udcSnap > WARN_VOLTAGE_HIGH, HYST_ASSERT_WARN_POWER_HIGH, HYST_DEASSERT_WARN_POWER_HIGH);
+        info->WarningInfo.bits.PowerHighVoltage = em->warn_power_high.state;
+        if(info->WarningInfo.bits.PowerHighVoltage && !old)
+        {
+            Log_WarnWithParam(LogIndex_Warn_PowerHighVoltage, &info->WarningInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_WARN, (uint8_t*)&info->WarningInfo.us, 2);
+        }
     }
+
+    // 温度错误 (带迟滞)
+    {
+        uint8_t old = info->ErrorInfo.bits.TemperatureHigh;
+        hysteresis_update(&em->temp_high, tempSnap > ERR_TEMP_HIGH, HYST_ASSERT_TEMP, HYST_DEASSERT_TEMP);
+        info->ErrorInfo.bits.TemperatureHigh = em->temp_high.state;
+        info->NextMode = em->temp_high.state ? MM_Error : info->NextMode;
+        if(info->ErrorInfo.bits.TemperatureHigh && !old)
+        {
+            Log_ErrorWithParam(LogIndex_Err_TemperatureHigh, &info->ErrorInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+        }
+    }
+    // 温度警告 (带迟滞)
+    {
+        uint8_t old = info->WarningInfo.bits.TemperatureHigh;
+        hysteresis_update(&em->warn_temp_high, tempSnap > WARN_TEMP_HIGH, HYST_ASSERT_WARN_TEMP, HYST_DEASSERT_WARN_TEMP);
+        info->WarningInfo.bits.TemperatureHigh = em->warn_temp_high.state;
+        if(info->WarningInfo.bits.TemperatureHigh && !old)
+        {
+            Log_WarnWithParam(LogIndex_Warn_TemperatureHigh, &info->WarningInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_WARN, (uint8_t*)&info->WarningInfo.us, 2);
+        }
+    }
+
+    // 过流错误 (带迟滞)
+    {
+        uint8_t old = info->ErrorInfo.bits.OverCurrent;
+        hysteresis_update(&em->overcurrent, iqAbs > info->MaxCurrent* ERR_OVERCURRENT_FACTOR, HYST_ASSERT_CURRENT, HYST_DEASSERT_CURRENT);
+        info->ErrorInfo.bits.OverCurrent = em->overcurrent.state;
+        info->NextMode = em->overcurrent.state ? MM_Error : info->NextMode;
+        if(info->ErrorInfo.bits.OverCurrent && !old)
+        {
+            Log_ErrorWithParam(LogIndex_Err_OverCurrent, &info->ErrorInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_ERR, (uint8_t*)&info->ErrorInfo.us, 2);
+        }
+    }
+    // 过流警告 (带迟滞，仅运行模式有效)
+    {
+        uint8_t old = info->WarningInfo.bits.OverCurrent;
+        if(info->CurMode != MM_NULL)
+            hysteresis_update(&em->warn_overcurrent, iqAbs > info->MaxCurrent * WARN_OVERCURRENT_FACTOR, HYST_ASSERT_WARN_CURRENT, HYST_DEASSERT_WARN_CURRENT);
+        else
+            hysteresis_update(&em->warn_overcurrent, 0, HYST_ASSERT_WARN_CURRENT, HYST_DEASSERT_WARN_CURRENT);
+        info->WarningInfo.bits.OverCurrent = em->warn_overcurrent.state;
+        if(info->WarningInfo.bits.OverCurrent && !old)
+        {
+            Log_WarnWithParam(LogIndex_Warn_OverCurrent, &info->WarningInfo.us);
+            SP_EventNotify(&info->sp, SP_EVENT_WARN, (uint8_t*)&info->WarningInfo.us, 2);
+        }
+    }
+
+    /* 相电流不平衡 — ISR 中置位，此处处理停机清除 */
+    if(info->WarningInfo.bits.PhaseImbalance && info->CurMode == MM_NULL)
+        info->WarningInfo.bits.PhaseImbalance = 0;
 }
 

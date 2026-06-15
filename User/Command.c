@@ -39,8 +39,8 @@ void canSendHeartbeatFrame(void)
         memset(m.tx_data + 1, 0x00, 4);
         break;
     }
-    m.tx_data[5] = motor.WarningInfo;
-    m.tx_data[6] = motor.ErrorInfo;
+    m.tx_data[5] = (uint8_t)motor.WarningInfo.us;
+    m.tx_data[6] = (uint8_t)motor.ErrorInfo.us;
     CanSend(CAN0, &m);
 }
 
@@ -135,11 +135,11 @@ static void canReturnDataConcatenation(can_receive_message_struct* msg)
             break;
         case DataIndex_WarningInfo:
             if(count > 7) goto end;
-            m.tx_data[count++] = motor.WarningInfo;
+            m.tx_data[count++] = (uint8_t)motor.WarningInfo.us;
             break;
         case DataIndex_ErrorInfo:
             if(count > 7) goto end;
-            m.tx_data[count++] = motor.ErrorInfo;
+            m.tx_data[count++] = (uint8_t)motor.ErrorInfo.us;
             break;
         case DataIndex_HeartbeatCycle:
             if(count > 7) goto end;
@@ -767,8 +767,8 @@ static uint8_t sp_get_status_flags(const SP_Context_t* ctx)
 {
     MotorInfo* m = SP_PARENT(ctx);
     uint8_t f = 0;
-    if(m->WarningInfo) f |= SP_FLAG_WARNING;
-    if(m->ErrorInfo)   f |= SP_FLAG_ERROR;
+    if(m->WarningInfo.us) f |= SP_FLAG_WARNING;
+    if(m->ErrorInfo.us)   f |= SP_FLAG_ERROR;
     return f;
 }
 
@@ -800,6 +800,7 @@ static void sp_watchdog_trigger(const SP_Context_t* ctx)
     default: break;
     }
 
+    m->wdg_trigger_time_ms = (uint32_t)GetNowTime_ms();  // 记录触发时刻，供主循环延时停机
     Log_Error(LogIndex_Wdg_Timeout);
     { uint8_t reason = 0; SP_EventNotify((SP_Context_t*)ctx, SP_EVENT_WDG_TIMEOUT, &reason, 1); }
 }

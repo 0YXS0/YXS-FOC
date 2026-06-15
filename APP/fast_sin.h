@@ -67,4 +67,13 @@ static inline void fast_sin_cos(float x, float* sin_x, float* cos_x)
   *cos_x = 1.0f + x * x * f2(x * x);
 }
 
+/// @brief 快速浮点取模 (整数截断归约，替代标准库 fmodf)
+/// @param x 被除数
+/// @param y 除数
+/// @return x - trunc(x/y) * y，符号与 x 相同
+static inline float fmodf_fast(float x, float y)
+{
+  return x - (float)((int)(x / y)) * y;
+}
+
 #endif // __FAST_SIN_H

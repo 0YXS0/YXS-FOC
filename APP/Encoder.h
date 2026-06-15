@@ -16,7 +16,7 @@ typedef enum
 typedef struct __EncoderInfo
 {
     uint32_t RawCount;  // 原始计数值
-    int32_t AccCount;   // 累积计数值
+    int64_t AccCount;   // 累积计数值
     uint32_t LastRawCount;  // 上一次的原始计数值
     int32_t DiffCount;  // 计数差值
 
@@ -41,7 +41,7 @@ static inline int8_t GetEncoderRawCount(uint32_t* Value)
     //return AS5600GetCount(Value);
     return AS5047PReadCount((uint16_t*)Value);
 }
-int8_t EncoderUpdateValue(void);  //更新编码器值
+int8_t EncoderUpdateValue(void);
 
 #endif // __ENCODER_H
 

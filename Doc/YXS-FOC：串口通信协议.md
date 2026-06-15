@@ -473,7 +473,8 @@ WarningInfo 为 2 字节位掩码（变量索引 13），可同时存在多个�
 |----|--------|------|------|
 | 0 | 0x0001 | Warning_PowerLowVoltage | 电源电压过低（<11.4V） |
 | 1 | 0x0002 | Warning_TemperatureHigh | 温度过高（>55℃） |
-| 2-15 | - | 保留 | |
+| 2 | 0x0004 | Warning_OverCurrent     | 过流（>MaxCurrent×0.95） |
+| 3-15 | - | 保留 | |
 
 ### 6.2 错误码
 
@@ -482,15 +483,15 @@ ErrorInfo 为 2 字节位掩码（变量索引 14），可同时存在多个错�
 | 位 | 掩码值 | 名称 | 说明 |
 |----|--------|------|------|
 | 0 | 0x0001 | Error_EncoderReadError | 编码器读取错误 |
-| 1 | 0x0002 | Error_PowerLowVoltage | 电源电压过低（<11.1V） |
-| 2 | 0x0004 | Error_PowerHighVoltage | 电源电压过高（>16.8V） |
+| 1 | 0x0002 | Error_PowerLowVoltage | 电源电压过低（<11.1V，带迟滞 100ms/200ms） |
+| 2 | 0x0004 | Error_PowerHighVoltage | 电源电压过高（>16.8V，带迟滞 100ms/200ms） |
 | 3 | 0x0008 | Error_PolePairsError | 极对数检测错误 |
 | 4 | 0x0010 | Error_ResistanceError | 电阻检测错误 |
 | 5 | 0x0020 | Error_InductanceError | 电感检测错误 |
 | 6 | 0x0040 | Error_EncoderOffsetError | 编码器偏置校准错误 |
 | 7 | 0x0080 | Error_DirectionError | 方向检测错误 |
-| 8 | 0x0100 | Error_MaxCurrentError | 最大电流超限错误 |
-| 9 | 0x0200 | Error_TemperatureHigh | 温度过高（>65℃） |
+| 8 | 0x0100 | Error_OverCurrent     | 过流（>MaxCurrent×1.2，带迟滞 20ms/50ms） |
+| 9 | 0x0200 | Error_TemperatureHigh | 温度过高（>65℃，带迟滞 200ms/500ms） |
 | 10-15 | - | 保留 | |
 
 ### 6.3 事件通知码

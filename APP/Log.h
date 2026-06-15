@@ -116,9 +116,26 @@ typedef enum _LogIndex
     LogIndex_AntiCogCal_Interrupted,
     LogIndex_AntiCogCal_Overtime,
     LogIndex_AntiCogCal_Unknown,
-    LogIndex_Warn_Changed,   // 警告状态变化
-    LogIndex_Error_Changed,  // 错误状态变化
-    LogIndex_Wdg_Timeout,    // 通信看门狗超时
+    // 错误 (每类独立索引)
+    LogIndex_Err_EncoderRead,
+    LogIndex_Err_PowerLowVoltage,
+    LogIndex_Err_PowerHighVoltage,
+    LogIndex_Err_PolePairs,
+    LogIndex_Err_Resistance,
+    LogIndex_Err_Inductance,
+    LogIndex_Err_EncoderOffset,
+    LogIndex_Err_Direction,
+    LogIndex_Err_OverCurrent,
+    LogIndex_Err_TemperatureHigh,
+    // 警告 (每类独立索引)
+    LogIndex_Warn_PowerLowVoltage,
+    LogIndex_Warn_TemperatureHigh,
+    LogIndex_Warn_OverCurrent,
+    LogIndex_Warn_PowerHighVoltage, // 高压警告
+    LogIndex_Warn_PhaseImbalance,   // 相电流不平衡警告
+    LogIndex_Wdg_Timeout,   // 通信看门狗超时
+
+    LogIndex_Info_EncoderRecovered,  // 编码器自动恢复
 
     /**********************************内置索引**********************************/
     _LogIndex_None = 0xFF,  // 无效日志标志

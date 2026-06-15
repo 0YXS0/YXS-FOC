@@ -19,11 +19,11 @@
 
 #define _1_DIV_3 0.33333333F    // 1/3
 #define _2_DIV_3 0.66666666F    // 2/3
+#define _1_DIV_2PI 0.15915494F  // 1/(2PI)
 #define _PI 3.1415927F	// PI
 #define _2PI 6.2831853F	// 2PI
 
 volatile SystemConfigInfo const* const SystemInfo = (const SystemConfigInfo*)(SYSTEM_CONFIG_INFO_ADDR);	// 系统配置信息存储地址
-static volatile uint32_t InterruptCount = 0;    // 中断计数
 
 MotorInfo motor = {
     .CurMode = MM_NULL,
@@ -49,8 +49,8 @@ MotorInfo motor = {
     .IsOpenAntiCoggingFlag = 1,
     .AnticoggingCalibratedFlag = 0,
     .Interface4PMode = 1,
-    .WarningInfo = Warning_Null,
-    .ErrorInfo = Error_Null,
+    .WarningInfo = {.us = 0 },
+    .ErrorInfo = {.us = 0 },
 };
 
 /// @brief 从Flash中读取系统配置信息,并更新给电机
@@ -110,13 +110,30 @@ int main(void)
     { uint8_t reason = 0; SP_EventNotify(&motor.sp, SP_EVENT_SYS_READY, &reason, 1); }  /* 上电启动事件 */
     while(1)
     {
-        if(InterruptCount % (FOC_CONTROL_FREQ / 100) == 0)	// 获取电源电压
-            GetPowerVoltageAndTemp(&motor.Udc, &motor.Temp);
-        CheckMotorInfoVality(&motor);	// 检测电机信息有效性并更新PID参数
+        {
+            static uint64_t lastUpdateTime = 0;
+            uint64_t now = GetNowTime_us( );
+            if(now - lastUpdateTime >= 10000)	// 每10ms更新一次
+                GetPowerVoltageAndTemp(&motor.Udc, &motor.Temp);
+            lastUpdateTime = now;
+        }
 
-        if(motor.HeartbeatFlag == 1 	// 心跳是否开启且周期 > 0
-            && InterruptCount % (motor.HeartbeatCycle * (FOC_CONTROL_FREQ / 1000)) == 0)
-            canSendHeartbeatFrame( );	// 发送心跳帧
+        {
+            static uint64_t lastCheckTime = 0;
+            uint64_t now = GetNowTime_us( );
+            if(now - lastCheckTime >= 1000)
+                ErrorMonitor_Update(&motor);    // 检测电机信息有效性
+            lastCheckTime = now;
+        }
+
+        if(motor.HeartbeatFlag == 1)
+        {
+            static uint64_t lastHeartbeatTime = 0;
+            uint64_t now = GetNowTime_ms( );
+            if(now - lastHeartbeatTime >= motor.HeartbeatCycle)
+                canSendHeartbeatFrame( );	// 发送心跳帧
+            lastHeartbeatTime = now;
+        }
 
         TaskScheduler( );   // 任务调度
 
@@ -126,18 +143,29 @@ int main(void)
         SP_FlushEvents(&motor.sp);    // 刷新待发送事件
         SP_WatchdogCheck(&motor.sp);  // 通信看门狗检查
         UsartFlushBuffer( );    // 发送串口环形缓冲区数据
+
+        /* 看门狗延时强制停机：触发后超时仍未恢复通信则强制关PWM */
+        if(motor.sp.watchdog_triggered && motor.wdg_trigger_time_ms != 0)
+        {
+            if(GetNowTime_ms( ) - motor.wdg_trigger_time_ms >= WDG_FORCE_STOP_DELAY_MS)
+            {
+                motor.NextMode = MM_NULL;
+                ClosePWM( );
+                motor.wdg_trigger_time_ms = 0;
+            }
+        }
     }
 }
 
 void ADC0_1_IRQHandler(void)
 {//ADC0中断服务函数
-    static float current = 0, speed = 0;    // 临时变量
-    static int8_t ret = 0;	// 返回值
+    static uint32_t InterruptCount = 0;    // 中断计数
+    float current = 0, speed = 0;
+    int8_t ret = 0;
 
     if(adc_interrupt_flag_get(ADC1, ADC_INT_FLAG_EOIC) == RESET)
     {/// 出现未知中断
         motor.CurMode = MM_Error;
-        motor.ErrorInfo = Error_Unknown;
         ClosePWM( );	// 关闭PWM
         nvic_irq_disable(ADC0_1_IRQn); // 关闭ADC0_1中断
         Log_Error(LogIndex_Error_Unknown);
@@ -147,32 +175,88 @@ void ADC0_1_IRQHandler(void)
 
     if(++InterruptCount >= (FOC_CONTROL_FREQ * 3600)) InterruptCount = 0;   // 中断计数
     GetMotorCurrent(&motor);	// 获取电机U、V、W相电流
-    if(motor.ErrorInfo != Error_EncoderReadError)
+
+    /* 硬件过流保护 (ISR 逐周期，无迟滞，仅触发一次) */
+    {
+        float maxPh = fabsf(motor.Ia);
+        if(fabsf(motor.Ib) > maxPh) maxPh = fabsf(motor.Ib);
+        if(fabsf(motor.Ic) > maxPh) maxPh = fabsf(motor.Ic);
+        if(maxPh > motor.MaxCurrent * HARDWARE_OVERCURRENT_FACTOR && motor.NextMode != MM_Error)   // 避免重复触发
+        {
+            ClosePWM( );
+            motor.NextMode = MM_Error;
+            motor.ErrorInfo.bits.OverCurrent = 1;
+            Log_Error(LogIndex_Err_OverCurrent);
+        }
+    }
+
+    /* 相电流不平衡检测 (运行模式，ISR 逐周期) */
+    if(motor.CurMode > MM_NULL)
+    {
+        float imbalance = fabsf(motor.Ia + motor.Ib + motor.Ic);
+        if(imbalance > motor.MaxCurrent * IMBALANCE_FACTOR)
+        {
+            if(!motor.WarningInfo.bits.PhaseImbalance)
+            {
+                motor.WarningInfo.bits.PhaseImbalance = 1;
+                Log_WarnWithParam(LogIndex_Warn_PhaseImbalance, &motor.WarningInfo.us);
+                SP_EventNotify(&motor.sp, SP_EVENT_WARN, (uint8_t*)&motor.WarningInfo.us, 2);
+            }
+        }
+        else
+            motor.WarningInfo.bits.PhaseImbalance = 0;
+    }
+
+    /* 编码器读取 (含自动恢复机制) */
+    if(!motor.ErrorInfo.bits.EncoderRead)
     {
         if(EncoderUpdateValue( ) < 0)
         {
-            ClosePWM( );	// 关闭PWM
+            ClosePWM( );
             motor.NextMode = MM_Error;
-            motor.ErrorInfo = Error_EncoderReadError;
+            motor.ErrorInfo.bits.EncoderRead = 1;
             Log_Error(LogIndex_Error_EncoderRead);
         }
     }
-    speed = motor.AxisLimitSpeed;
-    LIMIT(speed, -motor.AxisLimitSpeed, motor.AxisLimitSpeed);	// 限制速度范围
-    motor.LimitSpeed = fabsf(speed * motor.ReductionRatio);	// 计算限制速度
-    motor.TargetSpeed = motor.AxisTargetSpeed * motor.ReductionRatio;	// 计算目标速度
-    if(motor.CurMode != MM_AnticoggingCalibration)
-        motor.TargetAngle = motor.AxisTargetAngle * motor.ReductionRatio;	// 计算目标位置
-    motor.AxisSpeed = Encoder.Speed / motor.ReductionRatio;	// 计算电机轴速度
-    motor.AxisAccAngle = Encoder.AccAngle / motor.ReductionRatio;	// 计算电机轴累积位置
-    motor.AxisAngle = fmodf(motor.AxisAccAngle, _2PI);	// 计算减速器轴绝对位置
-    if(motor.AxisAngle < 0) motor.AxisAngle += _2PI;
+    else
+    {
+        if(InterruptCount % ENCODER_RETRY_INTERVAL == 0)
+        {
+            if(EncoderUpdateValue( ) >= 0)
+            {
+                motor.encoder_retry_count++;
+                if(motor.encoder_retry_count >= ENCODER_RETRY_SUCCESS_COUNT)
+                {
+                    motor.ErrorInfo.bits.EncoderRead = 0;
+                    motor.encoder_retry_count = 0;
+                    motor.NextMode = MM_NULL;
+                    Log_Info(LogIndex_Info_EncoderRecovered);
+                }
+            }
+            else
+                motor.encoder_retry_count = 0;
+        }
+    }
+
+    /* 速度/角度标量计算 — 仅运行模式执行 */
+    if(motor.CurMode > MM_NULL && motor.CurMode != MM_Error)
+    {
+        speed = motor.AxisLimitSpeed;
+        LIMIT(speed, -motor.AxisLimitSpeed, motor.AxisLimitSpeed);	// 限制速度范围
+        motor.LimitSpeed = fabsf(speed * motor.ReductionRatio);	// 计算限制速度
+        motor.TargetSpeed = motor.AxisTargetSpeed * motor.ReductionRatio;	// 计算目标速度
+        if(motor.CurMode != MM_AnticoggingCalibration)
+            motor.TargetAngle = motor.AxisTargetAngle * motor.ReductionRatio;	// 计算目标位置
+        motor.AxisSpeed = Encoder.Speed / motor.ReductionRatio;	// 计算电机轴速度
+        motor.AxisAccAngle = Encoder.AccAngle / motor.ReductionRatio;	// 计算电机轴累积位置
+        motor.AxisAngle = fmodf_fast(motor.AxisAccAngle, _2PI);
+        if(motor.AxisAngle < 0) motor.AxisAngle += _2PI;
+    }
 
     if(motor.CurMode != motor.NextMode)	// 电机模式需要发生改变
     {
         QuitMotorMode( );	// 退出当前电机模式
         EnterMotorMode( );	// 进入下一电机模式
-        ret = 0;	// 重置返回值
     }
     switch(motor.CurMode)
     {
@@ -181,43 +265,22 @@ void ADC0_1_IRQHandler(void)
 
     case MM_DetectingResistance:	// 检测电机电阻
         ret = DetectingResistance_Step(&motor);
-        if(ret != 0)
-        {   /* 检测完成/失败，触发事件 */
-            uint8_t data[2] = { MM_DetectingResistance, (uint8_t)ret };
-            SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2);
-        }
         if(ret == 1)	// 电阻检测完成
-        {
             motor.NextMode = MM_NULL;
-            UpdatePIDInfo(&motor);
-        }
         else if(ret < 0)	// 电阻检测错误
             motor.NextMode = MM_Error;
         break;
 
     case MM_DetectingInductance:	// 检测电机电感
         ret = DetectingInductance_Step(&motor);
-        if(ret != 0)
-        {   /* 检测完成/失败，触发事件 */
-            uint8_t data[2] = { MM_DetectingInductance, (uint8_t)ret };
-            SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2);
-        }
         if(ret == 1)	// 电感检测完成
-        {
             motor.NextMode = MM_NULL;
-            UpdatePIDInfo(&motor);
-        }
         else if(ret < 0)	// 电感检测错误
             motor.NextMode = MM_Error;
         break;
 
     case MM_EncoderCalibration:	// 编码器校准
         ret = EncoderOffsetCalibration_Step(&motor);
-        if(ret != 0)
-        {   /* 校准完成/失败，触发事件 */
-            uint8_t data[2] = { MM_EncoderCalibration, (uint8_t)ret };
-            SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2);
-        }
         if(ret == 1)	// 编码器校准完成
             motor.NextMode = MM_NULL;
         else if(ret < 0)	// 编码器校准错误
@@ -228,23 +291,18 @@ void ADC0_1_IRQHandler(void)
         motor.Ud = 0.0F;
         motor.Uq = motor.TargetCurrent;
         motor.OpenLoopTargetAngle_VF += motor.TargetSpeed * FOC_CONTROL_PERIOD * motor.PolePairs;
-        motor.Angle = fmodf(motor.OpenLoopTargetAngle_VF, _2PI);	// 设置电机电角度
+        motor.Angle = fmodf_fast(motor.OpenLoopTargetAngle_VF, _2PI);
         fast_sin_cos(motor.Angle, &motor.sinValue, &motor.cosValue); // 计算角度sin,cos值
         ApplyMotorInfo(&motor);	// 将电机信息应用到电机
         break;
 
     case MM_OpenLoopIF:	// 开环IF控制
         motor.OpenLoopTargetAngle_IF += motor.TargetSpeed * FOC_CONTROL_PERIOD * motor.PolePairs;
-        motor.Angle = fmodf(motor.OpenLoopTargetAngle_IF, _2PI);	// 限制在-2PI~2PI之间
+        motor.Angle = fmodf_fast(motor.OpenLoopTargetAngle_IF, _2PI);
         goto CurrentControl;
 
     case MM_AnticoggingCalibration:	// 抗齿槽力矩校准
         ret = AnticoggingCalibration_Step(&motor);
-        if(ret != 0)
-        {   /* 校准完成/失败，触发事件 */
-            uint8_t data[2] = { MM_AnticoggingCalibration, (uint8_t)ret };
-            SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2);
-        }
         if(ret == 1) motor.NextMode = MM_NULL;
         else if(ret < 0) motor.NextMode = MM_Error;
     case MM_PositionControl:	// 位置环控制
@@ -263,7 +321,7 @@ void ADC0_1_IRQHandler(void)
         }
     case MM_CurrentControl:	// 电流环控制
         motor.Angle = Encoder.Angle * motor.PolePairs;	// 设置电机电角度
-        motor.Angle = fmodf(motor.Angle, _2PI);	// 限制在-2PI~2PI之间
+        motor.Angle = fmodf_fast(motor.Angle, _2PI);
     CurrentControl:
         fast_sin_cos(motor.Angle, &motor.sinValue, &motor.cosValue); // 计算角度sin值和cos值
         ClarkeTransf(&motor);	// Clarke变换
@@ -305,36 +363,33 @@ static void QuitMotorMode(void)
         ret = DetectingResistance_Exit(&motor);	// 获取电阻检测结果并初始化检测参数
         if(ret == 0)
         {/// 电阻检测未完成
-            CheckMotorInfoVality(&motor);
             Log_Info(LogIndex_DetRes_Interrupted);
-            { uint8_t data[2] = { MM_DetectingResistance, 0 }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         }
         else if(ret == 1)
         {/// 电阻检测完成
-            if(motor.ErrorInfo == Error_ResistanceError)
-                motor.ErrorInfo = Error_Null;
-            CheckMotorInfoVality(&motor);
+            motor.ErrorInfo.bits.Resistance = 0;
             UpdatePIDInfo(&motor);
             Log_InfoWithParam(LogIndex_DetRes_Success, &motor.Resistance);
         }
         else if(ret == -1)
         {/// 电压超过限制
             motor.Resistance = 0.0F;
-            motor.ErrorInfo = Error_ResistanceError;
+            motor.ErrorInfo.bits.Resistance = 1;
             Log_Error(LogIndex_DetRes_OverVoltage);
         }
         else if(ret == -2)
         {/// 大电流错误
             motor.Resistance = 0.0F;
-            motor.ErrorInfo = Error_ResistanceError;
+            motor.ErrorInfo.bits.Resistance = 1;
             Log_Error(LogIndex_DetRes_LargeCurrent);
         }
         else
         {/// 电阻检测未知错误
             motor.Resistance = 0.0F;
-            motor.ErrorInfo = Error_ResistanceError;
+            motor.ErrorInfo.bits.Resistance = 1;
             Log_Error(LogIndex_DetRes_Unknown);
         }
+        { uint8_t data[2] = { MM_DetectingResistance, (uint8_t)ret }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         motor.CurMode = MM_NULL;
         break;
 
@@ -342,23 +397,21 @@ static void QuitMotorMode(void)
         ret = DetectingInductance_Exit(&motor);	// 获取电感检测结果并初始化检测参数
         if(ret == 0)
         {/// 电感检测未完成
-            CheckMotorInfoVality(&motor);
             Log_Info(LogIndex_DetInd_Interrupted);
-            { uint8_t data[2] = { MM_DetectingInductance, 0 }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         }
         else if(ret == 1)
         {/// 电感检测完成
-            if(motor.ErrorInfo == Error_InductanceError)
-                motor.ErrorInfo = Error_Null;
-            CheckMotorInfoVality(&motor);
+            if(motor.ErrorInfo.bits.Inductance)
+                motor.ErrorInfo.us = 0;
             UpdatePIDInfo(&motor);
             Log_InfoWithParam(LogIndex_DetInd_Success, &motor.Inductance);
         }
         else
         {/// 电感检测未知错误
-            motor.ErrorInfo = Error_InductanceError;
+            motor.ErrorInfo.bits.Inductance = 1;
             Log_Error(LogIndex_DetInd_Unknown);
         }
+        { uint8_t data[2] = { MM_DetectingInductance, (uint8_t)ret }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         motor.CurMode = MM_NULL;
         break;
 
@@ -366,33 +419,31 @@ static void QuitMotorMode(void)
         ret = EncoderOffsetCalibration_Exit(&motor);
         if(ret == 0)
         {
-            CheckMotorInfoVality(&motor);
             Log_Info(LogIndex_EncCal_Interrupted);
-            { uint8_t data[2] = { MM_EncoderCalibration, 0 }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         }
         else if(ret == 1)
         {
-            if(motor.ErrorInfo == Error_PolePairsError
-                || motor.ErrorInfo <= Error_EncoderOffsetError)
-                motor.ErrorInfo = Error_Null;
-            CheckMotorInfoVality(&motor);
+            if(motor.ErrorInfo.bits.PolePairs
+                || motor.ErrorInfo.bits.EncoderOffset)
+                motor.ErrorInfo.us = 0;
             Log_Info(LogIndex_EncCal_Success);
         }
         else if(ret == -1)
         {/// 编码器偏置错误
-            motor.ErrorInfo = Error_EncoderOffsetError;
+            motor.ErrorInfo.bits.EncoderOffset = 1;
             Log_Error(LogIndex_EncCal_EncoderError);
         }
         else if(ret == -2)
         {/// 极对数错误
-            motor.ErrorInfo = Error_PolePairsError;
+            motor.ErrorInfo.bits.PolePairs = 1;
             Log_Error(LogIndex_EncCal_PolePairsError);
         }
         else
         {
-            motor.ErrorInfo = Error_EncoderOffsetError;
+            motor.ErrorInfo.bits.EncoderOffset = 1;
             Log_Error(LogIndex_EncCal_Unknown);
         }
+        { uint8_t data[2] = { MM_EncoderCalibration, (uint8_t)ret }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         motor.CurMode = MM_NULL;
         break;
 
@@ -416,7 +467,6 @@ static void QuitMotorMode(void)
         {
             motor.AnticoggingCalibratedFlag = false;
             Log_Info(LogIndex_AntiCogCal_Interrupted);
-            { uint8_t data[2] = { MM_AnticoggingCalibration, 0 }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         }
         else if(ret == 1)
         {
@@ -431,6 +481,7 @@ static void QuitMotorMode(void)
         {
             Log_Error(LogIndex_AntiCogCal_Unknown);
         }
+        { uint8_t data[2] = { MM_AnticoggingCalibration, (uint8_t)ret }; SP_EventNotify(&motor.sp, SP_EVENT_DET, data, 2); }
         motor.CurMode = MM_NULL;
         break;
 
@@ -462,7 +513,7 @@ static void QuitMotorMode(void)
         break;
 
     case MM_Error:
-        if(motor.ErrorInfo == Error_Null)
+        if(motor.ErrorInfo.us == 0)
             motor.CurMode = MM_NULL;
         break;
     }
@@ -474,7 +525,7 @@ static void EnterMotorMode(void)
 {
     MotorMode oldMode = motor.CurMode;  // 记录旧模式用于事件通知
 
-    if(motor.CurMode != MM_Error && motor.ErrorInfo != Error_Null)	// 有错误信息但不处于错误模式,则将当前模式改为错误模式
+    if(motor.CurMode != MM_Error && motor.ErrorInfo.us != 0)	// 有错误信息但不处于错误模式,则将当前模式改为错误模式
         motor.CurMode = MM_Error;
 
     switch(motor.NextMode)
@@ -485,7 +536,7 @@ static void EnterMotorMode(void)
         break;
 
     case MM_DetectingResistance:	// 进入电机电阻检测模式
-        if(motor.CurMode == MM_Error && motor.ErrorInfo != Error_ResistanceError) break;
+        if(motor.CurMode == MM_Error && !motor.ErrorInfo.bits.Resistance) break;
         Log_Info(LogIndex_DetRes_Start);
         DetectingResistance_Init(&motor, motor.MaxCurrent * _1_DIV_3, motor.Udc * _2_DIV_3);
         motor.CurMode = MM_DetectingResistance;
@@ -493,7 +544,7 @@ static void EnterMotorMode(void)
         break;
 
     case MM_DetectingInductance:	// 进入电机电感检测模式
-        if(motor.CurMode == MM_Error && motor.ErrorInfo != Error_InductanceError) break;
+        if(motor.CurMode == MM_Error && !motor.ErrorInfo.bits.Inductance) break;
         Log_Info(LogIndex_DetInd_Start);
         DetectingInductance_Init(&motor, motor.MaxCurrent * motor.Resistance * _1_DIV_3);
         motor.CurMode = MM_DetectingInductance;
@@ -502,9 +553,9 @@ static void EnterMotorMode(void)
 
     case MM_EncoderCalibration:	// 进入编码器校准模式
         if(motor.CurMode == MM_Error &&
-            !(motor.ErrorInfo == Error_EncoderOffsetError
-                || motor.ErrorInfo == Error_PolePairsError
-                || motor.ErrorInfo == Error_DirectionError))
+            !(motor.ErrorInfo.bits.EncoderOffset
+                || motor.ErrorInfo.bits.PolePairs
+                || motor.ErrorInfo.bits.Direction))
             break;
         Log_Info(LogIndex_EncCal_Start);
         EncoderOffsetCalibration_Init(&motor);

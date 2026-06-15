@@ -103,8 +103,10 @@ typedef struct _MotorInfo
     uint8_t HeartbeatFlag;  // 心跳是否开启标志
     uint8_t HeartbeatCycle; // 心跳周期(单位:ms)
     float AnticogongTorqueTable[ANTICOGING_TABLE_NUM]; // 抗齿槽力矩表
-    WarningType WarningInfo;    // 警告信息
-    ErrorType ErrorInfo;    // 错误信息
+    WarningFlags_t WarningInfo;    // 警告标志 (位掩码)
+    ErrorFlags_t   ErrorInfo;      // 错误标志 (位掩码)
+    uint16_t encoder_retry_count;  // 编码器恢复重试计数
+    uint32_t wdg_trigger_time_ms;  // 看门狗触发时间戳
 
     float Ia;   // U相电流
     float Ib;   // V相电流
@@ -140,7 +142,8 @@ typedef struct _MotorInfo
     EncoderCalibrationInfo_t EncCal;         // 编码器校准状态
     AnticoggingCalibrationInfo_t AntiCogCal; // 抗齿槽校准状态
 
-    SP_Context_t sp;			// 串口协议上下文
+    ErrorMonitor_t em;  // 错误检测上下文 (迟滞计数器等)
+    SP_Context_t sp;    // 串口协议上下文
 }MotorInfo;
 
 void OpenPWM(void);
@@ -164,7 +167,7 @@ void AnticoggingCalibration_Init(MotorInfo* info);
 int8_t AnticoggingCalibration_Step(MotorInfo* info);
 int8_t AnticoggingCalibration_Exit(MotorInfo* info);
 void UpdatePIDInfo(MotorInfo* info);
-void CheckMotorInfoVality(MotorInfo* info);
+void ErrorMonitor_Update(MotorInfo* info);
 
 #endif // __MOTOR_H
 

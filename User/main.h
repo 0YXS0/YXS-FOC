@@ -25,46 +25,95 @@ _Static_assert(ANTICOGING_TABLE_NUM <= 4096, "ANTICOGING_TABLE_NUM must be less 
 #define MAX_POLEPAIRS 30    // 极对数最大值
 #define DETECTINGRESISTANCE_KI 20.0F    // 检测电机电阻积分增益 
 
-typedef enum __WarningType
+/* 警告标志 (位掩码，可同时存在多个) */
+typedef union _WarningFlags
 {
-    Warning_Null = 0,   // 空警告
-    Warning_PowerLowVoltage,    // 电源电压过低
-    Warning_TemperatureHigh,    // 温度过高
-}WarningType; //警告类型
+    uint16_t us;
+    struct
+    {
+        uint16_t PowerLowVoltage : 1;   // bit 0: 电源电压过低
+        uint16_t TemperatureHigh : 1;   // bit 1: 温度过高
+        uint16_t OverCurrent : 1;       // bit 2: 过流
+        uint16_t PowerHighVoltage : 1;  // bit 3: 电源电压过高
+        uint16_t PhaseImbalance : 1;    // bit 4: 相电流不平衡
+        uint16_t reserved : 11;         // bits 5-15
+    } bits;
+} WarningFlags_t;
 
-typedef enum __ErrorType
+/* 错误标志 (位掩码，可同时存在多个) */
+typedef union _ErrorFlags
 {
-    Error_Null = 0,	// 空错误
-    Error_EncoderReadError, // 编码器读取错误
-    Error_PowerLowVoltage,  // 电源电压过低
-    Error_PowerHighVoltage, // 电源电压过高
-    Error_PolePairsError,   // 极对数错误
-    Error_ResistanceError,  // 电阻错误
-    Error_InductanceError,  // 电感错误
-    Error_EncoderOffsetError,   // 编码器偏置错误
-    Error_DirectionError,   // 方向错误
-    Error_MaxCurrentError,  // 最大电流错误
-    Error_TemperatureHigh,  // 温度过高
+    uint16_t us;
+    struct
+    {
+        uint16_t EncoderRead : 1;       // bit 0: 编码器读取错误
+        uint16_t PowerLowVoltage : 1;   // bit 1: 电源电压过低
+        uint16_t PowerHighVoltage : 1;  // bit 2: 电源电压过高
+        uint16_t PolePairs : 1;         // bit 3: 极对数错误
+        uint16_t Resistance : 1;        // bit 4: 电阻错误
+        uint16_t Inductance : 1;        // bit 5: 电感错误
+        uint16_t EncoderOffset : 1;     // bit 6: 编码器偏置错误
+        uint16_t Direction : 1;         // bit 7: 方向错误
+        uint16_t OverCurrent : 1;       // bit 8: 过流
+        uint16_t TemperatureHigh : 1;   // bit 9: 温度过高
+        uint16_t reserved : 6;          // bits 10-15
+    } bits;
+} ErrorFlags_t;
 
-    // /// @brief 电阻检测错误
-    // Error_DetectingResistance_Unknown = 210,    // 检测电机电阻-未知错误
-    // Error_DetectingResistance_OverVoltage,  // 检测电机电阻-过压
-    // Error_DetectingResistance_LargeCurrentError,    // 检测电机电阻-电流误差过大
-    // Error_DetectingResistance_END,  // 检测电机电阻错误结束标志
+/* 迟滞计数器 */
+typedef struct _Hysteresis
+{
+    uint8_t count;      // 当前计数值
+    uint8_t state;      // 0=正常, 1=异常
+} Hysteresis_t;
 
-    // /// @brief 电感检测错误
-    // Error_DetectingInductance_Unknown = 225,    // 检测电机电感-未知错误
-    // Error_DetectingInductance_END,  // 检测电机电感错误结束标志
+/* 错误检测上下文 */
+typedef struct _ErrorMonitor
+{
+    Hysteresis_t power_low;     // 低压错误迟滞
+    Hysteresis_t power_high;    // 高压错误迟滞
+    Hysteresis_t temp_high;     // 高温错误迟滞
+    Hysteresis_t overcurrent;   // 过流错误迟滞
+    Hysteresis_t warn_power_low;    // 低压警告迟滞
+    Hysteresis_t warn_power_high;   // 高压警告迟滞
+    Hysteresis_t warn_temp_high;    // 高温警告迟滞
+    Hysteresis_t warn_overcurrent;  // 过流警告迟滞
+    uint16_t static_check_counter;  // 静态参数检测间隔计数器
+} ErrorMonitor_t;
 
-    // /// @brief 编码器校准错误
-    // Error_EncoderOffsetCalibration_Unknown = 240,   // 编码器校准-未知错误
-    // Error_EncoderOffsetCalibration_OverTime,    // 编码器校准-超时
-    // Error_EncoderOffsetCalibration_EncoderError,    // 编码器校准-编码器错误
-    // Error_EncoderOffsetCalibration_PolePairsError,  // 编码器校准-极对数错误
-    // Error_EncoderOffsetCalibration_END, // 编码器校准错误结束编标志
+/* 运行时异常阈值 */
+#define ERR_VOLTAGE_LOW                 11.10f  // 低压错误阈值 (V)
+#define ERR_VOLTAGE_HIGH                16.80f  // 高压错误阈值 (V)
+#define WARN_VOLTAGE_HIGH               15.50f  // 高压警告阈值 (V)
+#define WARN_VOLTAGE_LOW                11.40f  // 低压警告阈值 (V)
+#define ERR_TEMP_HIGH                   65.0f   // 高温错误阈值 (°C)
+#define WARN_TEMP_HIGH                  55.0f   // 高温警告阈值 (°C)
+#define ERR_OVERCURRENT_FACTOR          1.2f    // 过流错误 = MaxCurrent × 1.2
+#define WARN_OVERCURRENT_FACTOR         0.95f   // 过流警告 = MaxCurrent × 0.95
+#define HARDWARE_OVERCURRENT_FACTOR     1.5f    // 硬件过流 = MaxCurrent × 1.5 (ISR 逐周期检测)
+#define IMBALANCE_FACTOR                0.3f    // 相电流不平衡 = MaxCurrent × 0.3
 
-    Error_Unknown = 0xFF,   // 未知错误
-}ErrorType; //错误类型
+/* 迟滞计数值 (主循环每轮约 1ms) */
+#define HYST_ASSERT_POWER       100     // 电源异常 100ms 后置位
+#define HYST_DEASSERT_POWER     200     // 电源正常 200ms 后复位
+#define HYST_ASSERT_TEMP        200     // 温度异常 200ms 后置位
+#define HYST_DEASSERT_TEMP      500     // 温度正常 500ms 后复位
+#define HYST_ASSERT_CURRENT     20      // 过流错误 20ms 后置位
+#define HYST_DEASSERT_CURRENT   50      // 过流错误 50ms 后复位
+#define HYST_ASSERT_WARN_POWER  300     // 电源警告 300ms 后置位
+#define HYST_DEASSERT_WARN_POWER 500    // 电源警告 500ms 后复位
+#define HYST_ASSERT_WARN_TEMP   500     // 温度警告 500ms 后置位
+#define HYST_DEASSERT_WARN_TEMP 800     // 温度警告 800ms 后复位
+#define HYST_ASSERT_WARN_CURRENT 50     // 过流警告 50ms 后置位
+#define HYST_DEASSERT_WARN_CURRENT 100  // 过流警告 100ms 后复位
+#define HYST_ASSERT_WARN_POWER_HIGH 300 // 高压警告 300ms 后置位
+#define HYST_DEASSERT_WARN_POWER_HIGH 500 // 高压警告 500ms 后复位
+
+/* 编码器恢复与看门狗延时 */
+#define ENCODER_RETRY_INTERVAL   1000   // 编码器重试间隔 (中断次数，约 50ms)
+#define ENCODER_RETRY_SUCCESS_COUNT 10  // 连续成功 N 次后清除错误
+#define WDG_FORCE_STOP_DELAY_MS  2000   // 看门狗触发后延时 2000ms 强制停机
+#define STATIC_CHECK_INTERVAL    100    // 静态参数检测间隔 (主循环轮数，约 100ms)
 
 #pragma pack(1)
 typedef struct
