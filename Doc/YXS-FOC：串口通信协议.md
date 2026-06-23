@@ -26,7 +26,7 @@
 
 ### 1.3 版本号格式
 
-版本号表示**固件自身的版本**，1 字节，范围 0-255。百位和十位为主版本号，个位为次版本号。例如 123 → 主版本 12，次版本 3。
+> 见[共享定义 §1](YXS-FOC：共享定义.md#1-版本号格式)。
 
 ---
 
@@ -51,171 +51,15 @@
 
 ### 3.1 数据类型定义
 
-| 类型ID | 类型 | 字节数 | 说明 |
-|--------|------|--------|------|
-| 0x01 | uint8_t | 1 | 无符号8位整数 |
-| 0x02 | uint16_t | 2 | 无符号16位整数 |
-| 0x03 | uint32_t | 4 | 无符号32位整数 |
-| 0x04 | uint64_t | 8 | 无符号64位整数 |
-| 0x05 | int8_t | 1 | 有符号8位整数 |
-| 0x06 | int16_t | 2 | 有符号16位整数 |
-| 0x07 | int32_t | 4 | 有符号32位整数 |
-| 0x08 | int64_t | 8 | 有符号64位整数 |
-| 0x09 | float | 4 | IEEE 754 单精度浮点数 |
-| 0x0A | double | 8 | IEEE 754 双精度浮点数 |
-| 0x0B | Array | 变长 | 字节数组（最大长度由变量定义决定，通过长数据读写命令访问） |
-| 0x0C | String | 变长 | UTF-8 字符串（最大长度由变量定义决定，读写时按实际长度传输） |
-
-> **注意**：CurMode、NextMode 统一使用 uint8_t (0x00) 传输，模式值定义见 [§3.2](#32-电机工作模式)。
+> 见[共享定义 §2](YXS-FOC：共享定义.md#2-数据类型定义)。串口协议支持全部 12 种类型，无协议层限制。
 
 ### 3.2 电机工作模式
 
-> 模式值使用 uint8_t (0x00) 类型传输，取值定义如下：
-
-| 值 | 模式 | 说明 |
-|----|------|------|
-| 0 | MM_NULL | 空模式（PWM关闭） |
-| 1 | MM_DetectingResistance | 检测电机电阻 |
-| 2 | MM_DetectingInductance | 检测电机电感 |
-| 3 | MM_EncoderCalibration | 编码器校准 |
-| 4 | MM_AnticoggingCalibration | 抗齿槽力矩校准 |
-| 5 | MM_CurrentControl | 电流环控制 |
-| 6 | MM_SpeedControl | 速度环控制 |
-| 7 | MM_PositionControl | 位置环控制 |
-| 8 | MM_OpenLoopVF | 开环VF控制 |
-| 9 | MM_OpenLoopIF | 开环IF控制 |
-| 0xFF | MM_Error | 错误状态 |
+> 见[共享定义 §3](YXS-FOC：共享定义.md#3-电机工作模式)。
 
 ### 3.3 变量索引表
 
-变量通过 0x05 批量写入、0x0D 批量读取；大变量（如 SystemConfigInfo）通过长数据命令（0x0B/0x0C、0x12/0x13）读写。
-
-#### 电机标识 — 索引 0-3
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 0 | MotorID | uint8_t | RW | 电机ID（修改后立即生效，设备以新 ID 返回响应） |
-| 1 | PolePairs | uint8_t | RO | 电机极对数 |
-| 2 | Direction | int8_t | RO | 电机转向（1=CW, -1=CCW） |
-| 3 | ReductionRatio | int16_t | RO | 减速器减速比（负数反向） |
-
-#### 基本参数 — 索引 4-8
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 4 | MAXPulse | uint32_t | RO | PWM定时器最大计数值 |
-| 5 | Resistance | float | RO | 电机相电阻（Ω） |
-| 6 | Inductance | float | RO | 电机相电感（H） |
-| 7 | MaxCurrent | float | RO | 电机最大电流（A） |
-| 8 | MaxSpeed | float | RO | 电机最大速度（rad/s） |
-
-#### 运行模式 — 索引 9-10
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 9 | CurMode | uint8_t | RO | 当前工作模式。取值见 [§3.2](#32-电机工作模式) |
-| 10 | NextMode | uint8_t | RW | 目标工作模式。**上位机通过 0x05 写此变量切换模式或触发参数检测(写1/2/3/4)** |
-
-#### 系统监测 — 索引 11-14
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 11 | Udc | float | RO | 母线电压（V） |
-| 12 | Temp | float | RO | 温度（℃） |
-| 13 | WarningInfo | uint16_t | RO | 警告信息（位掩码，2B，可同时存在多个警告）。编码见 [§6.1](#61-警告码) |
-| 14 | ErrorInfo | uint16_t | RO | 错误信息（位掩码，可同时存在多个错误）。编码见 [§6.2](#62-错误码) |
-#### 电流变量 — 索引 17-25
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 17 | TargetCurrent | float | RW | 目标Iq电流（A）。范围: -LimitCurrent ~ +LimitCurrent |
-| 18 | LimitCurrent | float | RW | 用户设定的最大电流（A）。范围: 0 ~ MaxCurrent |
-| 19 | Ia | float | RO | U相电流（A） |
-| 20 | Ib | float | RO | V相电流（A） |
-| 21 | Ic | float | RO | W相电流（A） |
-| 22 | Ialpha | float | RO | α轴电流（A） |
-| 23 | Ibeta | float | RO | β轴电流（A） |
-| 24 | Id | float | RO | d轴电流（A） |
-| 25 | Iq | float | RO | q轴电流（A） |
-
-#### 速度变量 — 索引 26-30
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 26 | AxisSpeed | float | RO | 减速器输出轴速度（rad/s） |
-| 27 | TargetSpeed | float | RW | 目标速度（rad/s）。范围: -LimitSpeed ~ +LimitSpeed |
-| 28 | AxisTargetSpeed | float | RW | 减速器输出轴目标速度（rad/s） |
-| 29 | LimitSpeed | float | RW | 用户设定的最大速度（rad/s） |
-| 30 | AxisLimitSpeed | float | RW | 减速器输出轴限制速度（rad/s） |
-
-#### 位置变量 — 索引 31-35
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 31 | Angle | float | RO | 电机电角度（rad） |
-| 32 | TargetAngle | float | RW | 目标电角度（rad） |
-| 33 | AxisAngle | float | RO | 减速器输出轴单圈绝对角度（rad） |
-| 34 | AxisAccAngle | float | RO | 减速器输出轴累积角度（rad） |
-| 35 | AxisTargetAngle | float | RW | 减速器输出轴目标角度（rad） |
-
-#### 电压与 PWM — 索引 36-45
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 36 | Ualpha | float | RO | α轴电压（V） |
-| 37 | Ubeta | float | RO | β轴电压（V） |
-| 38 | Uq | float | RO | q轴电压（V） |
-| 39 | Ud | float | RO | d轴电压（V） |
-| 40 | Ua | float | RO | U相电压（V） |
-| 41 | Ub | float | RO | V相电压（V） |
-| 42 | Uc | float | RO | W相电压（V） |
-| 43 | PulseA | uint32_t | RO | U相PWM占空比计数值 |
-| 44 | PulseB | uint32_t | RO | V相PWM占空比计数值 |
-| 45 | PulseC | uint32_t | RO | W相PWM占空比计数值 |
-
-#### 开环与补偿 — 索引 46-48
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 46 | OpenLoopTargetAngle | float | RW | 开环控制目标角度（rad）。CurMode=VF/IF 时生效 |
-| 47 | IsOpenAntiCoggingFlag | uint8_t | RW | 是否开启抗齿槽力矩（0:关 1:开） |
-| 48 | AnticoggingCalibratedFlag | uint8_t | RO | 抗齿槽力矩已校准标志（1:已校准） |
-
-#### PID 参数 — 索引 49-60
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 49 | PIDInfoIQ.Kp | float | RW | q轴电流环 Kp |
-| 50 | PIDInfoIQ.Ki | float | RW | q轴电流环 Ki |
-| 51 | PIDInfoIQ.Kd | float | RW | q轴电流环 Kd |
-| 52 | PIDInfoID.Kp | float | RW | d轴电流环 Kp |
-| 53 | PIDInfoID.Ki | float | RW | d轴电流环 Ki |
-| 54 | PIDInfoID.Kd | float | RW | d轴电流环 Kd |
-| 55 | PIDInfoSpeed.Kp | float | RW | 速度环 Kp |
-| 56 | PIDInfoSpeed.Ki | float | RW | 速度环 Ki |
-| 57 | PIDInfoSpeed.Kd | float | RW | 速度环 Kd |
-| 58 | PIDInfoPosition.Kp | float | RW | 位置环 Kp |
-| 59 | PIDInfoPosition.Ki | float | RW | 位置环 Ki |
-| 60 | PIDInfoPosition.Kd | float | RW | 位置环 Kd |
-
-#### 通信配置 — 索引 61-62
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 61 | CAN_HeartbeatFlag | uint8_t | RW | CAN 心跳开关（0:关 1:开）。**仅 CAN 接口有效**，与串口无关 |
-| 62 | CAN_HeartbeatCycle | uint8_t | RW | CAN 心跳周期（ms） |
-
-#### 扩展变量 — 索引 63-68
-
-| 索引 | 变量名 | 类型 | 权限 | 说明 |
-|------|--------|------|------|------|
-| 63 | Interface4PMode | uint8_t | RW | 板载4P接口模式：0=烧录模式，1=串口通信模式。烧录和串口复用 |
-| 64 | CommWatchdogTimeout | uint16_t | RW | 通信看门狗超时(ms)，0=关闭。建议值：点对点 500-1000ms，一主多从 2000ms |
-| 65 | ValidFrameCount | uint32_t | RO | 有效帧累计计数（CRC 通过且地址匹配） |
-| 66 | CRCErrorCount | uint32_t | RO | CRC 错误累计计数 |
-| 67 | SystemConfigInfo | Array | RW | 完整配置结构体。通过 0x0B 读取 / 0x12 写入（长数据命令），写入后需 0x03 保存 |
-| 68 | LogDatas | Array | RO | 日志条目数组。通过 0x0B 读取，**每次从最新日志开始逆向返回**（最新在前）。每条日志 2 字节编码（高字节=级别，低字节=事件码）。详见 [§4.8](#48-日志访问) |
-| 69-127 | (预留) | | | |
+> 完整变量索引表见[共享定义 §4](YXS-FOC：共享定义.md#4-变量索引表)。串口协议通过 0x05 批量写入、0x0D 批量读取；大变量（SystemConfigInfo 索引 67、LogDatas 索引 68）通过长数据命令（0x0B/0x0C、0x12/0x13）读写。
 
 ---
 
@@ -467,32 +311,11 @@ CRC 校验失败**不回复 NAK**——直接丢弃。NAK 原因码见 [附录B]
 
 ### 6.1 警告码
 
-WarningInfo 为 2 字节位掩码（变量索引 13），可同时存在多个警告。由固件内部设置与清除。
-
-| 位 | 掩码值 | 名称 | 说明 |
-|----|--------|------|------|
-| 0 | 0x0001 | Warning_PowerLowVoltage | 电源电压过低（<11.4V） |
-| 1 | 0x0002 | Warning_TemperatureHigh | 温度过高（>55℃） |
-| 2 | 0x0004 | Warning_OverCurrent     | 过流（>MaxCurrent×0.95） |
-| 3-15 | - | 保留 | |
+> 见[共享定义 §5.1](YXS-FOC：共享定义.md#51-警告码)。变量索引 13（WarningInfo）为 2 字节位掩码，可同时存在多个警告，由固件内部设置与清除。
 
 ### 6.2 错误码
 
-ErrorInfo 为 2 字节位掩码（变量索引 14），可同时存在多个错误。由固件内部设置与清除。
-
-| 位 | 掩码值 | 名称 | 说明 |
-|----|--------|------|------|
-| 0 | 0x0001 | Error_EncoderReadError | 编码器读取错误 |
-| 1 | 0x0002 | Error_PowerLowVoltage | 电源电压过低（<11.1V，带迟滞 100ms/200ms） |
-| 2 | 0x0004 | Error_PowerHighVoltage | 电源电压过高（>16.8V，带迟滞 100ms/200ms） |
-| 3 | 0x0008 | Error_PolePairsError | 极对数检测错误 |
-| 4 | 0x0010 | Error_ResistanceError | 电阻检测错误 |
-| 5 | 0x0020 | Error_InductanceError | 电感检测错误 |
-| 6 | 0x0040 | Error_EncoderOffsetError | 编码器偏置校准错误 |
-| 7 | 0x0080 | Error_DirectionError | 方向检测错误 |
-| 8 | 0x0100 | Error_OverCurrent     | 过流（>MaxCurrent×1.2，带迟滞 20ms/50ms） |
-| 9 | 0x0200 | Error_TemperatureHigh | 温度过高（>65℃，带迟滞 200ms/500ms） |
-| 10-15 | - | 保留 | |
+> 见[共享定义 §5.2](YXS-FOC：共享定义.md#52-错误码)。变量索引 14（ErrorInfo）为 2 字节位掩码，可同时存在多个错误，由固件内部设置与清除。
 
 ### 6.3 事件通知码
 
@@ -511,7 +334,7 @@ ErrorInfo 为 2 字节位掩码（变量索引 14），可同时存在多个错�
 | 事件码 | 名称 | EventData | 帧总长 | 说明 |
 |--------|------|-----------|--------|------|
 | 0x0001 | 模式切换完成 | 1B新模式 | 5 | CurMode 已变更 |
-| 0x0002 | 参数检测事件 | 1B检测模式+1B结果码 | 6 | 检测完成/失败/中断均发送。结果码: >0=成功, <0=失败, 0=中断。检测模式即 MotorMode 值(§3.2): 1=电阻检测,2=电感检测,3=编码器校准,4=抗齿槽校准 |
+| 0x0002 | 参数检测事件 | 1B检测模式+1B结果码 | 6 | 检测完成/失败/中断均发送。结果码: >0=成功, <0=失败, 0=中断。检测模式即 MotorMode 值（见[共享定义 §3](YXS-FOC：共享定义.md#3-电机工作模式)）: 1=电阻检测,2=电感检测,3=编码器校准,4=抗齿槽校准 |
 | 0x0004 | 警告变化 | 2B最新 WarningInfo(小端) | 6 | 任何警告触发或解除均发送，值为 0 表示所有警告已解除 |
 | 0x0008 | 错误变化 | 2B最新 ErrorInfo(小端) | 6 | 任何错误触发或解除均发送，值为 0 表示所有错误已解除 |
 | 0x0010 | Bootloader 状态 | 1B状态(0=进入,1=退出,2=接收完成) | 5 | |
@@ -560,14 +383,7 @@ ErrorInfo 为 2 字节位掩码（变量索引 14），可同时存在多个错�
 
 由变量 64(CommWatchdogTimeout) 配置。收到任何有效帧（含非本节点的帧和广播帧）均重置看门狗。**上电/复位后前 5 秒为抑制期**（仅累计有效帧计数，不触发超时动作），给予主机充足的通信建立时间。
 
-| 模式 | 超时行为 |
-|------|----------|
-| 电流控制 | 目标电流清零 |
-| 速度控制 | 目标速度清零，自然减速 |
-| 位置控制 | 保持当前位置 |
-| 参数检测 (1-4) | 中止检测，模式置 MM_NULL，PWM 关断 |
-| 开环 VF/IF (8-9) | 目标角度清零，模式置 MM_NULL |
-| MM_NULL (0) / MM_Error (0xFF) | 无动作（已处于安全状态） |
+> 超时行为见[共享定义 §6](YXS-FOC：共享定义.md#6-通信看门狗超时行为)。
 
 > **参数建议**：点对点 500-1000ms；一主多从 2000ms（应大于 Ping 周期 × 4）。  
 > **数据流保护**：数据流激活期间从机自动延长看门狗超时，详见 [§4.5](#45-数据流类0x0f-0x15)。
@@ -823,14 +639,4 @@ uint8_t CRC8_Calculate_Bitwise(const uint8_t* data, uint32_t len)
 
 ## 附录B：NAK 错误原因码
 
-| 值 | 说明 |
-|----|------|
-| 0x00 | 命令不支持 |
-| 0x01 | 数据长度无效 |
-| 0x02 | 变量索引不存在 |
-| 0x03 | 变量只读，不可写入 |
-| 0x04 | 变量值超出安全范围 |
-| 0x05 | 当前模式下不允许该操作 |
-| 0x06 | Flash写入失败 |
-| 0x07 | 设备忙，请重试 |
-| 0x08 | 设备忙，请重试（退避至少 10ms） |
+> 通用结果码见[共享定义 §7](YXS-FOC：共享定义.md#7-通用结果码)。NAK 额外包含 `0x00 命令不支持`，且 `0x00 成功` 不适用于 NAK（NAK 本身即表示失败）。
