@@ -20,7 +20,15 @@ VS Code 任务 (`Ctrl+Shift+B`):
 - `build and flash` — 编译并烧录
 - `clean` — 清理
 
-`.gitignore` 已忽略 `build/`、`.eide/`、`.vscode/` 等生成目录。
+VS Code 工作区文件为 `Project/YXS-FOC.code-workspace`，推荐扩展: `cl.eide`、`cortex-debug`、`hex-fmt`。
+
+EIDE 构建配置 (`Project/.eide/eide.yml`):
+- **Debug**: `-O0`, C11, `-Werror`
+- **Release**: `-O2`, C11, `-Werror`
+- 排除文件（这些文件已不在源码树中但仍列在排除列表）: `RingBuffer.c`(仅 Debug)、`Delay.c`、`Systick.c`
+- 烧录器: OpenOCD + ST-Link
+
+`.gitignore` 已忽略 `build/`、`.eide/`、`.vscode/`、`DebugConfig/`、`*.uvguix.*`、`*.uvoptx`、`*.code-workspace` 等生成目录和 IDE 配置文件。
 
 ## 代码架构
 
@@ -31,7 +39,7 @@ VS Code 任务 (`Ctrl+Shift+B`):
 - `motor` 为全局 `MotorInfo` 结构体变量，在 `main.c` 中以静态初始值定义，并在 `MotorInfoUpdate()` 中从 Flash 读取持久化配置覆盖
 
 ### FOC 核心 — `APP/Motor.c` / `APP/Motor.h`
-- 9 种工作模式枚举值: `MM_NULL`(0) → `MM_DetectingResistance`(1) → `MM_DetectingInductance`(2) → `MM_EncoderCalibration`(3) → `MM_AnticoggingCalibration`(4) → `MM_CurrentControl`(5) → `MM_SpeedControl`(6) → `MM_PositionControl`(7) → `MM_OpenLoopVF`(8) → `MM_OpenLoopIF`(9)，错误状态 `MM_Error`(0xFF)
+- 10 种工作模式枚举值: `MM_NULL`(0) → `MM_DetectingResistance`(1) → `MM_DetectingInductance`(2) → `MM_EncoderCalibration`(3) → `MM_AnticoggingCalibration`(4) → `MM_CurrentControl`(5) → `MM_SpeedControl`(6) → `MM_PositionControl`(7) → `MM_OpenLoopVF`(8) → `MM_OpenLoopIF`(9)，错误状态 `MM_Error`(0xFF)
 - 模式切换在中断中完成: `QuitMotorMode()` → `EnterMotorMode()`，通过 `NextMode` 字段触发
 - Clarke/Park 变换及逆变换、SVPWM (7段式)
 - 电阻检测: 注入直流电压（最大占空比 2/3），积分电流误差 (`DETECTINGRESISTANCE_KI` = 20.0)
@@ -148,13 +156,13 @@ VS Code 任务 (`Ctrl+Shift+B`):
 协议细节不在本文件中展开，详见:
 - `Doc/YXS-FOC：串口通信协议.md` — 串口帧格式、命令字(0x00-0x2A)、变量索引表(0-69)、Bootloader 协议、CRC 参数
 - `Doc/YXS-FOC：CAN协议.md` — CAN ID 编码、命令码、帧格式（⚠ 命令码与代码不一致，以 `User/Command.h` 为准）
-- `Doc/YXS-FOC：Shell命令.md` — Shell 命令列表（⚠ 此文档描述已废弃的 LwSHELL 系统，当前协议命令以 `User/Command.c` 中的 `sp_cmd_table` 为准）
+- `Doc/YXS-FOC：共享定义.md` — 类型系统、版本号、CAN 与串口协议共享的数据结构定义
 
 ## 注意事项
 
 - **栈空间紧张**: 避免大数组局部变量和深度递归。格式化打印使用栈友好的 `TinyPrintf`（`APP/Printf.c`），旧版 lwprintf 已因栈溢出被移除
 - **中断数据竞争**: FOC 在 ADC0_1 ISR（优先级 0/1）中运行，可抢占主循环但不会被 SysTick（优先级 15）抢占。主循环访问被 ISR 修改的变量时需注意——CAN 接收中断和串口 DMA 中断也可并发访问 `motor` 全局变量
-- **代码风格**: `.clang-format` 位于 `Project/.clang-format`，大括号为 Linux 风格（`BreakBeforeBraces: Linux`），允许短语句/循环/块单行
+- **代码风格**: `.clang-format` 位于 `Project/.clang-format`，基于 `Microsoft` 风格，覆盖大括号为 Linux 风格（`BreakBeforeBraces: Linux`），允许短语句/循环/块单行，启用宏连续对齐和赋值连续对齐
 - **fast_sin.h 仅替代 sin/cos**: FOC 中正余弦计算使用 `APP/fast_sin.h` 的 Remez 多项式逼近替代标准库 sin/cos，但 `fmodf`、`fabsf`、`roundf`、`floorf` 等仍来自 math.h。`_PI`、`_2PI`、`_1_DIV_3` 等常量在 `Motor.c`、`Encoder.c`、`main.c` 中各自独立定义
 - **CAN 协议代码与文档不一致**: `Doc/YXS-FOC：CAN协议.md` 中 CAN 命令码与 `User/Command.h` 实际枚举值存在偏差，修改 CAN 协议时以 `Command.h` 中的 `CanCommand` 枚举为准
 - **除零保护**: 代码未启用浮点异常，`fmodf`、`floorf` 等函数在除零时可能产生 inf/NaN，注意检查 `PolePairs`、`ReductionRatio` 等除数非零

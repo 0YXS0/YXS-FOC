@@ -11,188 +11,6 @@
 
 /*------------------外部引用------------------*/
 extern MotorInfo motor;
-extern EncoderInfo Encoder;
-
-/*------------------CAN 代码------------------*/
-
-/// @brief can发送心跳帧
-void canSendHeartbeatFrame(void)
-{
-    static can_trasnmit_message_struct m;
-    m.tx_sfid = motor.MotorID << 5 | CanCommand_Hearbeat;
-    m.tx_ff = CAN_FF_STANDARD;
-    m.tx_ft = CAN_FT_DATA;
-    m.tx_dlen = 7;
-    m.tx_data[0] = motor.CurMode;
-    switch(motor.CurMode)
-    {
-    case MM_CurrentControl:
-        memcpy(m.tx_data + 1, &motor.Iq, 4);
-        break;
-    case MM_SpeedControl:
-        memcpy(m.tx_data + 1, &motor.AxisSpeed, 4);
-        break;
-    case MM_PositionControl:
-        memcpy(m.tx_data + 1, &motor.AxisAccAngle, 4);
-        break;
-    default:
-        memset(m.tx_data + 1, 0x00, 4);
-        break;
-    }
-    m.tx_data[5] = (uint8_t)motor.WarningInfo.us;
-    m.tx_data[6] = (uint8_t)motor.ErrorInfo.us;
-    CanSend(CAN0, &m);
-}
-
-/// @brief 依据接收到的数据索引帧拼接数据并发送
-static void canReturnDataConcatenation(can_receive_message_struct* msg)
-{
-    int count = 0;
-    static can_trasnmit_message_struct m;
-    for(uint8_t i = 0; i < msg->rx_dlen; i++)
-    {
-        switch(msg->rx_data[i])
-        {
-        case DataIndex_MotorID:
-            if(count > 7) goto end;
-            m.tx_data[count++] = motor.MotorID;
-            break;
-        case DataIndex_CurMode:
-            if(count > 7) goto end;
-            m.tx_data[count++] = motor.CurMode;
-            break;
-        case DataIndex_PolePairs:
-            if(count > 7) goto end;
-            m.tx_data[count++] = motor.PolePairs;
-            break;
-        case DataIndex_Resistance:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.Resistance, 4);
-            count += 4;
-            break;
-        case DataIndex_Inductance:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.Inductance, 4);
-            count += 4;
-            break;
-        case DataIndex_Udc:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.Udc, 4);
-            count += 4;
-            break;
-        case DataIndex_Temp:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.Temp, 4);
-            count += 4;
-            break;
-        case DataIndex_Current:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.Iq, 4);
-            count += 4;
-            break;
-        case DataIndex_TargetCurrent:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.TargetCurrent, 4);
-            count += 4;
-            break;
-        case DataIndex_LimitCurrent:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.LimitCurrent, 4);
-            count += 4;
-            break;
-        case DataIndex_Speed:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.AxisSpeed, 4);
-            count += 4;
-            break;
-        case DataIndex_TargetSpeed:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.AxisTargetSpeed, 4);
-            count += 4;
-            break;
-        case DataIndex_LimitSpeed:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.AxisLimitSpeed, 4);
-            count += 4;
-            break;
-        case DataIndex_Position:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.AxisAccAngle, 4);
-            count += 4;
-            break;
-        case DataIndex_TargetPosition:
-            if(count > 4) goto end;
-            memcpy(m.tx_data + count, &motor.AxisTargetAngle, 4);
-            count += 4;
-            break;
-        case DataIndex_IsOpenAntiCoggingFlag:
-            if(count > 7) goto end;
-            m.tx_data[count++] = motor.IsOpenAntiCoggingFlag;
-            break;
-        case DataIndex_AnticoggingCalibratedFlag:
-            if(count > 7) goto end;
-            m.tx_data[count++] = motor.AnticoggingCalibratedFlag;
-            break;
-        case DataIndex_WarningInfo:
-            if(count > 7) goto end;
-            m.tx_data[count++] = (uint8_t)motor.WarningInfo.us;
-            break;
-        case DataIndex_ErrorInfo:
-            if(count > 7) goto end;
-            m.tx_data[count++] = (uint8_t)motor.ErrorInfo.us;
-            break;
-        case DataIndex_HeartbeatCycle:
-            if(count > 7) goto end;
-            break;
-        default:
-            goto end;
-        }
-    }
-end:
-    m.tx_sfid = motor.MotorID << 5 | CanCommand_returnData;
-    m.tx_ff = CAN_FF_STANDARD;
-    m.tx_ft = CAN_FT_DATA;
-    m.tx_dlen = count;
-    CanSend(CAN0, &m);
-}
-
-/// @brief can命令解析
-void CanCommandAnalyze(can_receive_message_struct* msg)
-{
-    switch(msg->rx_sfid & 0x0000001F)
-    {
-    case CanCommand_setMotorMode:
-        motor.NextMode = (MotorMode)msg->rx_data[0];
-        break;
-    case CanCommand_setTargetPosition:
-        motor.AxisTargetAngle = *(float*)(msg->rx_data);
-        break;
-    case CanCommand_setTargetSpeed:
-        motor.AxisTargetSpeed = *(float*)(msg->rx_data);
-        break;
-    case CanCommand_setTargetCurrent:
-        motor.TargetCurrent = *(float*)(msg->rx_data);
-        break;
-    case CanCommand_setLimitSpeedANDCurrent:
-        motor.AxisLimitSpeed = *(float*)(msg->rx_data);
-        motor.LimitCurrent = *(float*)(msg->rx_data + 4);
-        break;
-    case CanCommand_SaveConfig:
-        break;
-    case CanCommand_setHeartbeat:
-        break;
-    case CanCommand_setAntiCogging:
-        motor.IsOpenAntiCoggingFlag = msg->rx_data[0];
-        break;
-    case CanCommand_readData:
-        canReturnDataConcatenation(msg);
-        break;
-    case CanCommand_InterfaceModeSelect:
-        break;
-    default:
-        break;
-    }
-}
 
 /*------------------串口协议: 变量读写辅助函数------------------*/
 
@@ -211,31 +29,6 @@ static uint8_t spv_read_error(const void* addr, uint8_t type, uint8_t* out, uint
     *out_len = 2;
     return 0;
 }
-
-// static uint8_t spv_read_openloop_angle(const SP_Context_t* ctx, const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
-// {
-//     (void)ctx; (void)addr; (void)type;
-//     float val = (motor.CurMode == MM_OpenLoopIF)
-//                 ? motor.OpenLoopTargetAngle_IF
-//                 : motor.OpenLoopTargetAngle_VF;
-//     *(float*)out = val;
-//     *out_len = 4;
-//     return 0;
-// }
-
-// static uint8_t spv_write_openloop_angle(const SP_Context_t* ctx, void* addr, uint8_t type, const uint8_t* data, uint16_t len)
-// {
-//     (void)ctx; (void)addr; (void)type;
-//     if(len < 4) return SP_NAK_INVALID_LEN;
-//     uint32_t raw = data[0] | ((uint32_t)data[1] << 8) |
-//                    ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-//     float val = *(float*)&raw;
-//     if(motor.CurMode == MM_OpenLoopIF)
-//         motor.OpenLoopTargetAngle_IF = val;
-//     else
-//         motor.OpenLoopTargetAngle_VF = val;
-//     return 0;
-// }
 
 static uint8_t spv_read_sysconfig(const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
 {
@@ -340,10 +133,313 @@ static const SP_VarInfo_t sp_var_map[ ] = {
 };
 #define SP_VAR_COUNT (sizeof(sp_var_map) / sizeof(sp_var_map[0]))
 
-/*------------------命令处理函数------------------*/
-
 /** @brief 通过 ctx->var_base 获取父 MotorInfo 指针 */
 #define SP_PARENT(ctx) ((MotorInfo*)((ctx)->var_base))
+#define CAN_PARENT(ctx) ((MotorInfo*)((ctx)->var_base))
+
+/*------------------CAN 命令处理函数------------------*/
+
+/// @brief 0x01 紧急停止
+static void CAN_CmdEmergencyStop(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    if(msg->rx_dlen < 4) return;
+    uint32_t magic = *(uint32_t*)msg->rx_data;
+    if(magic != 0x53544F50) return;
+    MotorInfo* m = CAN_PARENT(ctx);
+    ClosePWM();
+    m->NextMode = MM_NULL;
+}
+
+/// @brief 0x02 主机广播帧
+static void CAN_CmdHostBroadcast(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    (void)msg;
+    ctx->host_broadcast_last_ms = GetNowTime_ms();
+    ctx->host_broadcast_missed = 0;
+}
+
+/// @brief 0x03 软复位
+static void CAN_CmdSoftReset(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    (void)ctx;
+    if(msg->rx_dlen < 4) return;
+    uint32_t magic = *(uint32_t*)msg->rx_data;
+    if(magic != 0x52455354) return;
+
+    CAN_SendWriteResponse(ctx, CanCmd_SoftReset, 0x00);
+    UsartFlushBuffer();
+    Delay_ms(5);
+    ClosePWM();
+    __disable_irq();
+    NVIC_SystemReset();
+}
+
+/// @brief 0x04 连接请求 (收到其他从机的请求，记录其NodeID)
+static void CAN_CmdConnectRequest(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    uint8_t rx_node = (msg->rx_sfid >> 5) & 0x3F;
+    ctx->listened_ids_bitmap |= ((uint64_t)1 << rx_node);
+}
+
+/// @brief 0x05 连接响应
+static void CAN_CmdConnectResponse(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    if(msg->rx_dlen < 5) return;
+
+    uint32_t* uid = (uint32_t*)MCU_UID_ADDR;
+    uint32_t rx_uid = msg->rx_data[0] | ((uint32_t)msg->rx_data[1] << 8)
+                    | ((uint32_t)msg->rx_data[2] << 16) | ((uint32_t)msg->rx_data[3] << 24);
+    if(rx_uid != uid[0]) return;
+
+    MotorInfo* m = CAN_PARENT(ctx);
+    uint8_t assigned_id = msg->rx_data[4];
+    if(assigned_id >= 0x01 && assigned_id <= 0x3F)
+    {
+        m->MotorID = assigned_id;
+        ctx->id = assigned_id;
+        ctx->state = CAN_STATE_CONNECTED;
+        ctx->conn_retry_count = 0;
+        ctx->conn_next_retry_ms = 0;
+        CAN_ReconfigFilter(ctx, CAN_STATE_CONNECTED);
+        CAN_SendHeartbeat(ctx);
+    }
+    else
+    {
+        ctx->state = CAN_STATE_SILENT;
+        ctx->conn_retry_count = 0;
+        ctx->conn_next_retry_ms = 0;
+        CAN_ReconfigFilter(ctx, CAN_STATE_SILENT);
+    }
+}
+
+/// @brief 0x06 主动节点发现
+static void CAN_CmdNodeDiscovery(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    (void)msg;
+    if(ctx->state == CAN_STATE_SILENT)
+    {
+        ctx->state = CAN_STATE_DISCONNECTED;
+        ctx->conn_retry_count = 0;
+        ctx->conn_next_retry_ms = 0;
+        CAN_ReconfigFilter(ctx, CAN_STATE_DISCONNECTED);
+    }
+}
+
+/// @brief 0x07 主机主动连接
+static void CAN_CmdHostConnect(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    if(msg->rx_dlen < 5) return;
+
+    uint32_t* uid = (uint32_t*)MCU_UID_ADDR;
+    uint32_t rx_uid = msg->rx_data[0] | ((uint32_t)msg->rx_data[1] << 8)
+                    | ((uint32_t)msg->rx_data[2] << 16) | ((uint32_t)msg->rx_data[3] << 24);
+    if(rx_uid != uid[0]) return;
+
+    MotorInfo* m = CAN_PARENT(ctx);
+    uint8_t assigned_id = msg->rx_data[4];
+    if(assigned_id >= 0x01 && assigned_id <= 0x3F)
+    {
+        m->MotorID = assigned_id;
+        ctx->id = assigned_id;
+        ctx->state = CAN_STATE_CONNECTED;
+        ctx->conn_retry_count = 0;
+        ctx->conn_next_retry_ms = 0;
+        CAN_ReconfigFilter(ctx, CAN_STATE_CONNECTED);
+        CAN_SendHeartbeat(ctx);
+    }
+}
+
+/// @brief 0x08 读取变量
+static void CAN_CmdReadVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    MotorInfo* m = CAN_PARENT(ctx);
+    uint8_t resp[8];
+    uint8_t resp_len = 0;
+
+    for(uint8_t i = 0; i < msg->rx_dlen; i++)
+    {
+        uint8_t idx = msg->rx_data[i];
+        if(idx >= SP_VAR_COUNT) continue;
+
+        uint8_t type_size = SP_VarTypeSize(m->sp.var_map[idx].type);
+        if(type_size == 0 || type_size > 4) continue;
+
+        if(resp_len + type_size > 8) break;
+
+        uint16_t value_len = type_size;
+        if(SP_ReadVariable(&m->sp, idx, &resp[resp_len], &value_len) != 0)
+            continue;
+
+        resp_len += (uint8_t)value_len;
+
+        if(idx == 13)
+            ctx->warning_changed_flag = 0;
+    }
+
+    if(resp_len > 0)
+        CAN_SendReadResponse(ctx, resp, resp_len);
+}
+
+/// @brief 0x0A 写入变量
+static void CAN_CmdWriteVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    if(msg->rx_dlen < 2) return;
+
+    uint8_t var_idx = msg->rx_data[0];
+    if(var_idx >= SP_VAR_COUNT)
+    {
+        CAN_SendWriteResponse(ctx, CanCmd_WriteVar, 0x02);
+        return;
+    }
+
+    MotorInfo* m = CAN_PARENT(ctx);
+    uint8_t type_size = SP_VarTypeSize(m->sp.var_map[var_idx].type);
+    if(type_size == 0)
+    {
+        CAN_SendWriteResponse(ctx, CanCmd_WriteVar, 0x01);
+        return;
+    }
+
+    uint8_t data_len = msg->rx_dlen - 1;
+    if(data_len < type_size)
+    {
+        CAN_SendWriteResponse(ctx, CanCmd_WriteVar, 0x01);
+        return;
+    }
+
+    uint8_t result = SP_WriteVariable(&m->sp, var_idx, &msg->rx_data[1], type_size);
+    if(result == 0 && var_idx == 0)
+        m->sp.device_addr = m->MotorID;
+
+    CAN_SendWriteResponse(ctx, CanCmd_WriteVar, result);
+}
+
+/// @brief 0x0C 保存配置到Flash
+static void CAN_CmdSaveConfig(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    (void)msg;
+    MotorInfo* m = CAN_PARENT(ctx);
+    uint8_t result = 0;
+
+    ClosePWM();
+    m->TargetCurrent = 0.0f;
+
+    uint8_t buf[sizeof(SystemConfigInfo) + 1];
+    buf[0] = 0;
+    SystemConfigInfo* info = (SystemConfigInfo*)&buf[1];
+    info->MotorID = m->MotorID;
+    info->PolePairs = m->PolePairs;
+    info->Direction = m->Direction;
+    info->Resistance = m->Resistance;
+    info->Inductance = m->Inductance;
+    info->MotorMode = m->CurMode;
+    info->ReductionRatio = m->ReductionRatio;
+    info->EncoderOffset = Encoder.OffsetCount;
+    info->MaxCurrent = m->MaxCurrent;
+    info->MaxSpeed = m->MaxSpeed;
+    info->SpeedKp = m->PIDInfoSpeed.Kp;
+    info->SpeedKi = m->PIDInfoSpeed.Ki;
+    info->PositionKp = m->PIDInfoPosition.Kp;
+    info->PositionKi = m->PIDInfoPosition.Ki;
+    info->AnticoggingCalibratedFlag = m->AnticoggingCalibratedFlag;
+    info->IsOpenAntiCoggingFlag = m->IsOpenAntiCoggingFlag;
+    info->HeartbeatFlag = m->HeartbeatFlag;
+    info->HeartbeatCycle = m->HeartbeatCycle;
+
+    FMCErasePages(CONFIG_CHANGED_FLAG_ADDR, 1);
+    FMCWriteBytes(CONFIG_CHANGED_FLAG_ADDR, buf, sizeof(buf));
+    FMCWriteWords(ANTICOGING_TABLE_ADDR, (uint32_t*)m->AnticogongTorqueTable, ANTICOGING_TABLE_NUM);
+
+    CAN_SendWriteResponse(ctx, CanCmd_SaveConfig, result);
+}
+
+/// @brief 0x0D 断开连接
+static void CAN_CmdDisconnect(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    (void)msg;
+    ctx->state = CAN_STATE_SILENT;
+    ctx->conn_retry_count = 0;
+    ctx->conn_next_retry_ms = 0;
+    CAN_ReconfigFilter(ctx, CAN_STATE_SILENT);
+    CAN_SendWriteResponse(ctx, CanCmd_Disconnect, 0x00);
+}
+
+/*------------------CAN 命令分派表------------------*/
+
+typedef struct
+{
+    uint8_t cmd;
+    void (*handler)(CAN_Context_t* ctx, can_receive_message_struct* msg);
+} CAN_CmdEntry_t;
+
+/* 按 cmd 升序排列 (供二分查找) */
+static const CAN_CmdEntry_t can_cmd_table[] = {
+    { CanCmd_EmergencyStop,   CAN_CmdEmergencyStop },
+    { CanCmd_HostBroadcast,   CAN_CmdHostBroadcast },
+    { CanCmd_SoftReset,       CAN_CmdSoftReset },
+    { CanCmd_ConnectRequest,  CAN_CmdConnectRequest },
+    { CanCmd_ConnectResponse, CAN_CmdConnectResponse },
+    { CanCmd_NodeDiscovery,   CAN_CmdNodeDiscovery },
+    { CanCmd_HostConnect,     CAN_CmdHostConnect },
+    { CanCmd_ReadVar,         CAN_CmdReadVar },
+    { CanCmd_WriteVar,        CAN_CmdWriteVar },
+    { CanCmd_SaveConfig,      CAN_CmdSaveConfig },
+    { CanCmd_Disconnect,      CAN_CmdDisconnect },
+};
+#define CAN_CMD_COUNT (sizeof(can_cmd_table) / sizeof(can_cmd_table[0]))
+
+/*------------------CAN 命令解析------------------*/
+
+/// @brief CAN命令解析 (主循环调用, 二分查找分派)
+void CanCommandAnalyze(CAN_Context_t* ctx, can_receive_message_struct* msg)
+{
+    uint8_t cmd = msg->rx_sfid & 0x1F;
+    uint8_t lo = 0, hi = CAN_CMD_COUNT;
+    while(lo < hi)
+    {
+        uint8_t mid = (lo + hi) >> 1;
+        if(can_cmd_table[mid].cmd < cmd)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if(lo < CAN_CMD_COUNT && can_cmd_table[lo].cmd == cmd)
+        can_cmd_table[lo].handler(ctx, msg);
+}
+
+void CAN_WatchdogCheck(CAN_Context_t* ctx)
+{
+    if(!ctx->can_watchdog_triggered) return;
+    ctx->can_watchdog_triggered = 0;
+
+    MotorInfo* m = (MotorInfo*)ctx->var_base;
+    switch(m->CurMode)
+    {
+    case MM_CurrentControl:
+        m->TargetCurrent = 0.0f;
+        break;
+    case MM_SpeedControl:
+        m->AxisTargetSpeed = 0.0f;
+        break;
+    case MM_PositionControl:
+        break;
+    case MM_DetectingResistance:
+    case MM_DetectingInductance:
+    case MM_EncoderCalibration:
+    case MM_AnticoggingCalibration:
+    case MM_OpenLoopVF:
+    case MM_OpenLoopIF:
+        m->NextMode = MM_NULL;
+        break;
+    default:
+        break;
+    }
+
+    m->wdg_trigger_time_ms = (uint32_t)GetNowTime_ms( );
+    Log_Error(LogIndex_Wdg_Timeout);
+    { uint8_t reason = 0; SP_EventNotify(&m->sp, SP_EVENT_WDG_TIMEOUT, &reason, 1); }
+}
+/*------------------命令处理函数------------------*/
 
 /// @brief 处理 0x00 紧急停止
 static void SP_CmdEmergencyStop(SP_Context_t* ctx)

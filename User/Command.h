@@ -3,52 +3,28 @@
 
 #include "gd32f30x_can.h"
 #include "SerialProtocol.h"
-
-typedef enum __DataIndex
-{
-    DataIndex_MotorID = 0,
-    DataIndex_CurMode,
-    DataIndex_PolePairs,
-    DataIndex_Resistance,
-    DataIndex_Inductance,
-    DataIndex_Udc,
-    DataIndex_Temp,
-    DataIndex_Current,
-    DataIndex_TargetCurrent,
-    DataIndex_LimitCurrent,
-    DataIndex_Speed,
-    DataIndex_TargetSpeed,
-    DataIndex_LimitSpeed,
-    DataIndex_Position,
-    DataIndex_TargetPosition,
-    DataIndex_IsOpenAntiCoggingFlag,
-    DataIndex_AnticoggingCalibratedFlag,
-    DataIndex_WarningInfo,
-    DataIndex_ErrorInfo,
-    DataIndex_HeartbeatCycle,
-}DataIndex;
+#include "CAN.h"
 
 typedef enum __CanCommand
 {
-    CanCommand_Hearbeat = 0x00, // 心跳
-    CanCommand_setMotorMode,    // 设置电机模式
-    CanCommand_setTargetPosition,   // 设置目标位置
-    CanCommand_setTargetSpeed,  // 设置目标速度
-    CanCommand_setTargetCurrent,    // 设置目标电流(力矩)
-    CanCommand_setLimitSpeedANDCurrent, // 设置速度和电流限制
-    CanCommand_SaveConfig,  // 保存配置
-    CanCommand_setHeartbeat,   // 设置心跳周期
-    CanCommand_setAntiCogging, // 开启抗齿槽力矩补偿
-
-    CanCommand_InterfaceModeSelect = 0x1D, // 选择板载4P接口的模式
-    CanCommand_readData = 0x1E, // 读取数据
-    CanCommand_returnData = 0x1F,   // 返回数据
+    CanCmd_Heartbeat        = 0x00,  // 从机心跳帧
+    CanCmd_EmergencyStop    = 0x01,  // 紧急停止
+    CanCmd_HostBroadcast    = 0x02,  // 主机广播帧
+    CanCmd_SoftReset        = 0x03,  // 软复位
+    CanCmd_ConnectRequest   = 0x04,  // 连接请求
+    CanCmd_ConnectResponse  = 0x05,  // 连接响应
+    CanCmd_NodeDiscovery    = 0x06,  // 主动节点发现
+    CanCmd_HostConnect      = 0x07,  // 主机主动连接
+    CanCmd_ReadVar          = 0x08,  // 读取变量
+    CanCmd_ReadResponse     = 0x09,  // 读取响应
+    CanCmd_WriteVar         = 0x0A,  // 写入变量
+    CanCmd_WriteResponse    = 0x0B,  // 写入响应
+    CanCmd_SaveConfig       = 0x0C,  // 保存配置到Flash
+    CanCmd_Disconnect       = 0x0D,  // 断开连接
 }CanCommand;
 
-void canSendHeartbeatFrame(void);
-void CanCommandAnalyze(can_receive_message_struct* msg);
-
-/// @brief 注册串口协议的应用层命令和变量映射表
+void CanCommandAnalyze(CAN_Context_t* ctx, can_receive_message_struct* msg);
 void SP_RegisterAppCommands(SP_Context_t* ctx);
+void CAN_WatchdogCheck(CAN_Context_t* ctx);
 
 #endif /* __COMMAND_H */

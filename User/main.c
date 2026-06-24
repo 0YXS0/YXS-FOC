@@ -95,11 +95,12 @@ int main(void)
     AdcOffsetConfig( );	// 初始化电机U、W相电流和电源电压偏置
     MotorInfoUpdate( );	// 从Flash中读取系统配置信息,并更新给电机
     UpdatePIDInfo(&motor);	// 更新PID参数
-    CanConfig(motor.MotorID);	// CAN配置
+    CanConfig(&motor.can, motor.MotorID, &motor);	// CAN配置
     UsartConfig( );	// 串口初始化
     Log_Init( );  // 日志模块初始化
     SP_Init(&motor.sp, motor.MotorID, &Usart1RxRingBuffer, &Usart1TxRingBuffer);  // 串口协议初始化
     SP_RegisterAppCommands(&motor.sp);  // 注册应用层命令和变量映射表
+    CAN_RegisterAppCommands(&motor.can, &motor, motor.MotorID);   // CAN协议初始化注册
 
     motor.LimitCurrent = motor.MaxCurrent;	// 电流限制
     motor.AxisLimitSpeed = motor.MaxSpeed / motor.ReductionRatio;	// 速度限制
@@ -126,20 +127,17 @@ int main(void)
             lastCheckTime = now;
         }
 
-        if(motor.HeartbeatFlag == 1)
-        {
-            static uint64_t lastHeartbeatTime = 0;
-            uint64_t now = GetNowTime_ms( );
-            if(now - lastHeartbeatTime >= motor.HeartbeatCycle)
-                canSendHeartbeatFrame( );	// 发送心跳帧
-            lastHeartbeatTime = now;
-        }
+        CAN_HeartbeatCheck(&motor.can);      // 心跳定时发送检查
+        CAN_HostBroadcastCheck(&motor.can);  // 主机广播超时检查
+        CAN_ConnStateMachine(&motor.can);     // 连接状态机推进
 
         TaskScheduler( );   // 任务调度
 
         SP_StreamProcess(&motor.sp);  // 串口数据流处理
         /// @brief 处理串口接收的数据（协议帧解析与分发）
         SP_Process(&motor.sp);
+        CAN_Process(&motor.can);          // CAN帧处理
+        CAN_WatchdogCheck(&motor.can);    // CAN看门狗检查
         SP_FlushEvents(&motor.sp);    // 刷新待发送事件
         SP_WatchdogCheck(&motor.sp);  // 通信看门狗检查
         UsartFlushBuffer( );    // 发送串口环形缓冲区数据
