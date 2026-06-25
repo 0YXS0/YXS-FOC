@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "lwrb/lwrb.h"
+#include "Variable.h"
 
 /*------------------协议常量------------------*/
 #define SP_START_BYTE         0xAA
@@ -74,30 +75,26 @@ typedef enum _SP_Command
     SP_CMD_NAK = 0xFF,
 } SP_Command_t;
 
-/*------------------变量类型 ID------------------*/
-typedef enum _SP_VarType
-{
-    SP_TYPE_INVALID = 0x00, // 无效类型 (默认)
-    SP_TYPE_UINT8 = 0x01,
-    SP_TYPE_UINT16,
-    SP_TYPE_UINT32,
-    SP_TYPE_UINT64,
-    SP_TYPE_INT8,
-    SP_TYPE_INT16,
-    SP_TYPE_INT32,
-    SP_TYPE_INT64,
-    SP_TYPE_FLOAT,
-    SP_TYPE_DOUBLE,
-    SP_TYPE_ARRAY,
-    SP_TYPE_STRING,
-} SP_VarType_t;
+/*------------------变量类型 ID（映射到 VarType_t）------------------*/
+#define SP_TYPE_UINT8    VAR_TYPE_UINT8
+#define SP_TYPE_UINT16   VAR_TYPE_UINT16
+#define SP_TYPE_UINT32   VAR_TYPE_UINT32
+#define SP_TYPE_UINT64   VAR_TYPE_UINT64
+#define SP_TYPE_INT8     VAR_TYPE_INT8
+#define SP_TYPE_INT16    VAR_TYPE_INT16
+#define SP_TYPE_INT32    VAR_TYPE_INT32
+#define SP_TYPE_INT64    VAR_TYPE_INT64
+#define SP_TYPE_FLOAT    VAR_TYPE_FLOAT
+#define SP_TYPE_DOUBLE   VAR_TYPE_DOUBLE
+#define SP_TYPE_ARRAY    VAR_TYPE_ARRAY
+#define SP_TYPE_STRING   VAR_TYPE_STRING
+#define SP_TYPE_INVALID  0x00
 
-typedef enum _SP_Permission
-{
-    SP_PERM_NONE = 0,       // 无效权限 (默认)
-    SP_PERM_READ_ONLY = 1,  // 只读变量
-    SP_PERM_READ_WRITE = 2,  // 读写变量
-} SP_Permission_t;
+typedef VarType_t  SP_VarType_t;
+typedef VarPerm_t  SP_Permission_t;
+#define SP_PERM_NONE        0
+#define SP_PERM_READ_ONLY   VAR_PERM_READ_ONLY
+#define SP_PERM_READ_WRITE  VAR_PERM_READ_WRITE
 
 /*------------------NAK 原因码------------------*/
 typedef enum _SP_NAKReason
@@ -169,8 +166,8 @@ typedef uint64_t SP_Time_t;
 typedef SP_Time_t(*SP_GetTimeFn_t)(void);
 
 /*------------------回调函数类型------------------*/
-typedef uint8_t(*SP_VarReadFn_t) (const void* addr, SP_VarType_t type, uint8_t* out, uint16_t* out_len);
-typedef uint8_t(*SP_VarWriteFn_t) (void* addr, SP_VarType_t type, const uint8_t* data, uint16_t len);
+typedef VarReadFn_t  SP_VarReadFn_t;
+typedef VarWriteFn_t SP_VarWriteFn_t;
 typedef void (*SP_CmdHandler_t) (SP_Context_t* ctx);
 
 /*--- 应用层回调类型 ---*/
@@ -178,14 +175,7 @@ typedef uint8_t(*SP_GetStatusFlagsFn_t)(const SP_Context_t* ctx);
 typedef void (*SP_WatchdogTriggerFn_t)(const SP_Context_t* ctx);
 
 /*------------------变量映射条目------------------*/
-typedef struct _SP_VarInfo
-{
-    SP_VarType_t type;          /* SP_VarType_t */
-    SP_Permission_t permission; /* 0=只读, 1=读写 */
-    uint16_t offset;            // 相对于 var_base 的偏移地址 (当 read_fn/write_fn 不为 NULL 时忽略)
-    SP_VarReadFn_t read_fn;     /* 自定义读函数 */
-    SP_VarWriteFn_t write_fn;   /* 自定义写函数 */
-} SP_VarInfo_t;
+typedef VarInfo_t SP_VarInfo_t;
 
 /*------------------命令映射条目------------------*/
 #define SP_CMD_FLAG_NONE      0x00
@@ -256,9 +246,7 @@ typedef struct SP_Context
     SP_EventSlot_t event_slots[16]; /* 事件槽位 (按 bit 位索引，ISR 写入，主循环发送) */
 
     /* 注册表 */
-    const SP_VarInfo_t* var_map;   /* 变量映射表 */
-    uint8_t var_count; /* 变量个数 */
-    void*   var_base;  /* 变量基址 (→ &motor)，多实例切换此指针 */
+    const VarContext_t* var_ctx; /* 指向共享变量上下文的指针 */
     const SP_CmdInfo_t* cmd_table; /* 命令调度表 (按cmd升序排列) */
     uint8_t cmd_count; /* 命令表条目数 */
 
@@ -269,8 +257,11 @@ typedef struct SP_Context
 } SP_Context_t;
 
 /*------------------API------------------*/
-void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_buf);
-void SP_RegisterVarMap(SP_Context_t* ctx, const SP_VarInfo_t* map, uint8_t count);
+void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_buf,
+             const SP_CmdInfo_t* cmd_table, uint8_t cmd_count,
+             SP_GetStatusFlagsFn_t get_flags, SP_WatchdogTriggerFn_t wdg_trigger,
+             VarContext_t* vctx);
+void SP_RegisterVarMap(SP_Context_t* ctx, const VarInfo_t* map, uint8_t count);
 void SP_RegisterCmdTable(SP_Context_t* ctx, const SP_CmdInfo_t* table, uint8_t count);
 
 /*------------------帧处理------------------*/
@@ -278,10 +269,6 @@ SP_Result_t SP_ProcessByte(SP_Context_t* ctx, uint8_t data);
 void SP_Process(SP_Context_t* ctx);
 uint8_t SP_SendFrame(SP_Context_t* ctx, uint8_t to, uint8_t cmd, uint8_t seqid, const uint8_t* data, uint8_t len);
 void SP_SendNak(SP_Context_t* ctx, uint8_t reason);
-
-/*------------------变量访问------------------*/
-uint8_t SP_ReadVariable(const SP_Context_t* ctx, uint8_t idx, uint8_t* out, uint16_t* out_len);
-uint8_t SP_WriteVariable(SP_Context_t* ctx, uint8_t idx, const uint8_t* data, uint16_t len);
 
 /*------------------状态标志------------------*/
 SP_StatusFlags_t SP_GetStatusFlags(SP_Context_t* ctx);
@@ -293,8 +280,5 @@ void SP_WatchdogCheck(SP_Context_t* ctx);
 /*------------------事件通知------------------*/
 void SP_EventNotify(SP_Context_t* ctx, SP_EventCode_t event_code, const uint8_t* event_data, uint8_t event_len);
 void SP_FlushEvents(SP_Context_t* ctx);   // 主循环调用，发送所有脏槽位
-
-/*------------------工具函数------------------*/
-uint8_t SP_VarTypeSize(uint8_t type);
 
 #endif /* __SERIAL_PROTOCOL_H */

@@ -13,6 +13,7 @@
 #include "Flash.h"
 #include "Command.h"
 #include "CAN.h"
+#include "CANProtocol.h"
 #include "Log.h"
 #include "TaskQueue.h"
 #include "SerialProtocol.h"
@@ -95,12 +96,15 @@ int main(void)
     AdcOffsetConfig( );	// 初始化电机U、W相电流和电源电压偏置
     MotorInfoUpdate( );	// 从Flash中读取系统配置信息,并更新给电机
     UpdatePIDInfo(&motor);	// 更新PID参数
-    CanConfig(&motor.can, motor.MotorID, &motor);	// CAN配置
-    UsartConfig( );	// 串口初始化
-    Log_Init( );  // 日志模块初始化
-    SP_Init(&motor.sp, motor.MotorID, &Usart1RxRingBuffer, &Usart1TxRingBuffer);  // 串口协议初始化
-    SP_RegisterAppCommands(&motor.sp);  // 注册应用层命令和变量映射表
-    CAN_RegisterAppCommands(&motor.can, &motor, motor.MotorID);   // CAN协议初始化注册
+    VarContextInit(&motor.var_ctx, var_map, VAR_COUNT, &motor); // 初始化变量上下文
+    CanConfig( );	// CAN硬件初始化
+    CAN_ProtocolInit(&motor.can, motor.MotorID, &motor.var_ctx, &CANRxRingBuffer);  // CAN协议初始化
+    CAN_RegisterCmdTable(&motor.can, can_cmd_table, CAN_CMD_COUNT);  // 注册CAN命令分派表
+    UsartConfig( ); // 串口初始化
+    Log_Init( );    // 日志模块初始化
+    SP_Init(&motor.sp, motor.MotorID, &Usart1RxRingBuffer, &Usart1TxRingBuffer,
+        sp_cmd_table, SP_CMD_COUNT, sp_get_status_flags, sp_watchdog_trigger,
+        &motor.var_ctx);  // 串口协议初始化
 
     motor.LimitCurrent = motor.MaxCurrent;	// 电流限制
     motor.AxisLimitSpeed = motor.MaxSpeed / motor.ReductionRatio;	// 速度限制
@@ -127,8 +131,9 @@ int main(void)
             lastCheckTime = now;
         }
 
-        CAN_HeartbeatCheck(&motor.can);      // 心跳定时发送检查
-        CAN_HostBroadcastCheck(&motor.can);  // 主机广播超时检查
+        CAN_HeartbeatCheck(&motor.can, motor.HeartbeatFlag, motor.HeartbeatCycle,
+            motor.CurMode, motor.ErrorInfo.us);  // 心跳定时发送检查
+        CAN_HostBroadcastCheck(&motor.can, motor.HeartbeatCycle);  // 主机广播超时检查
         CAN_ConnStateMachine(&motor.can);     // 连接状态机推进
 
         TaskScheduler( );   // 任务调度

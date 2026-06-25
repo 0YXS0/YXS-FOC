@@ -4,27 +4,23 @@
 #include "gd32f30x_can.h"
 #include "SerialProtocol.h"
 #include "CAN.h"
+#include "CANProtocol.h"
+#include "Variable.h"
 
-typedef enum __CanCommand
-{
-    CanCmd_Heartbeat        = 0x00,  // 从机心跳帧
-    CanCmd_EmergencyStop    = 0x01,  // 紧急停止
-    CanCmd_HostBroadcast    = 0x02,  // 主机广播帧
-    CanCmd_SoftReset        = 0x03,  // 软复位
-    CanCmd_ConnectRequest   = 0x04,  // 连接请求
-    CanCmd_ConnectResponse  = 0x05,  // 连接响应
-    CanCmd_NodeDiscovery    = 0x06,  // 主动节点发现
-    CanCmd_HostConnect      = 0x07,  // 主机主动连接
-    CanCmd_ReadVar          = 0x08,  // 读取变量
-    CanCmd_ReadResponse     = 0x09,  // 读取响应
-    CanCmd_WriteVar         = 0x0A,  // 写入变量
-    CanCmd_WriteResponse    = 0x0B,  // 写入响应
-    CanCmd_SaveConfig       = 0x0C,  // 保存配置到Flash
-    CanCmd_Disconnect       = 0x0D,  // 断开连接
-}CanCommand;
+/* 变量映射表与命令表（由 Command.c 定义） */
+extern const VarInfo_t   var_map[];
+extern const uint8_t     VAR_COUNT;
+extern const SP_CmdInfo_t sp_cmd_table[];
+extern const uint8_t     SP_CMD_COUNT;
 
-void CanCommandAnalyze(CAN_Context_t* ctx, can_receive_message_struct* msg);
-void SP_RegisterAppCommands(SP_Context_t* ctx);
+/* 应用层回调 */
+uint8_t sp_get_status_flags(const SP_Context_t* ctx);
+void    sp_watchdog_trigger(const SP_Context_t* ctx);
+
+/* CAN 命令分派表 */
+extern const CAN_CmdEntry_t can_cmd_table[ ];
+extern const uint8_t       CAN_CMD_COUNT;
+
 void CAN_WatchdogCheck(CAN_Context_t* ctx);
 
 #endif /* __COMMAND_H */

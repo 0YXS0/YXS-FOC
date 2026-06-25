@@ -1,98 +1,23 @@
 #include "SerialProtocol.h"
 #include "CRC8.h"
 #include "string.h"
+#include "Time.h"
 
-/*------------------变量读写默认实现------------------*/
+/*------------------变量访问薄封装（委托到 Variable 模块）------------------*/
 
-/// @brief 获取变量类型对应的字节数
-/// @param type 变量类型
-/// @return 固定字节数；变长类型 (Array/String) 返回 0
 uint8_t SP_VarTypeSize(uint8_t type)
 {
-    switch(type)
-    {
-    case SP_TYPE_UINT8:  case SP_TYPE_INT8:  return 1;
-    case SP_TYPE_UINT16: case SP_TYPE_INT16: return 2;
-    case SP_TYPE_UINT32: case SP_TYPE_INT32: case SP_TYPE_FLOAT: return 4;
-    case SP_TYPE_UINT64: case SP_TYPE_INT64: case SP_TYPE_DOUBLE: return 8;
-    default: return 0;
-    }
+    return VarTypeSize(type);
 }
 
-/// @brief 默认读取实现: memcpy 直接拷贝
-/// @param addr 变量地址 (var_base + offset)
-/// @param type 变量类型
-/// @param[out] out 输出缓冲区
-/// @param[out] out_len 实际写入字节数
-/// @return 0=成功 非0=错误码
-static uint8_t sp_var_read_default(const void* addr, SP_VarType_t type, uint8_t* out, uint16_t* out_len)
-{
-    uint8_t size = SP_VarTypeSize(type);
-    if(size == 0) return SP_NAK_INVALID_LEN;
-    memcpy(out, addr, size);
-    *out_len = size;
-    return 0;
-}
-
-/// @brief 默认写入实现: memcpy 直接拷贝
-/// @param addr 变量地址 (var_base + offset)
-/// @param type 变量类型
-/// @param data 待写入数据
-/// @param len 数据长度
-/// @return 0=成功 非0=NAK 原因码
-static uint8_t sp_var_write_default(void* addr, SP_VarType_t type, const uint8_t* data, uint16_t len)
-{
-    uint8_t size = SP_VarTypeSize(type);
-    if(size == 0 || len < size) return SP_NAK_INVALID_LEN;
-    memcpy(addr, data, size);
-    return 0;
-}
-
-/*------------------变量访问------------------*/
-
-/// @brief 通过映射表读取变量
-/// @param ctx 协议上下文
-/// @param idx 变量索引
-/// @param[out] out 输出缓冲区
-/// @param[out] out_len 实际写入字节数
-/// @return 0=成功 非0=错误码
 uint8_t SP_ReadVariable(const SP_Context_t* ctx, uint8_t idx, uint8_t* out, uint16_t* out_len)
 {
-    if(!ctx->var_map || idx >= ctx->var_count) return SP_NAK_INVALID_LEN;
-    const SP_VarInfo_t* info = &ctx->var_map[idx];
-
-    if(info->type == SP_TYPE_INVALID
-        && info->permission == SP_PERM_NONE
-        && info->offset == 0
-        && !info->read_fn)
-        return SP_NAK_INVALID_LEN;
-
-    const void* addr = !info->read_fn ? (const uint8_t*)ctx->var_base + info->offset : NULL;
-    const SP_VarReadFn_t fn = info->read_fn ? info->read_fn : sp_var_read_default;
-    return fn(addr, info->type, out, out_len);
+    return VarRead(ctx->var_ctx, idx, out, out_len);
 }
 
-/// @brief 通过映射表写入变量
-/// @param ctx 协议上下文
-/// @param idx 变量索引
-/// @param data 待写入数据
-/// @param len 数据长度
-/// @return 0=成功 非0=NAK 原因码
 uint8_t SP_WriteVariable(SP_Context_t* ctx, uint8_t idx, const uint8_t* data, uint16_t len)
 {
-    if(!ctx->var_map || idx >= ctx->var_count) return SP_NAK_INVALID_INDEX;
-    const SP_VarInfo_t* info = &ctx->var_map[idx];
-    if(info->permission == SP_PERM_READ_ONLY) return SP_NAK_READONLY;
-
-    if(info->type == SP_TYPE_INVALID
-        && info->permission == SP_PERM_NONE
-        && info->offset == 0
-        && !info->write_fn)
-        return SP_NAK_INVALID_INDEX;
-
-    void* addr = !info->write_fn ? (uint8_t*)ctx->var_base + info->offset : NULL;
-    const SP_VarWriteFn_t fn = info->write_fn ? info->write_fn : sp_var_write_default;
-    return fn(addr, info->type, data, len);
+    return VarWrite(ctx->var_ctx, idx, data, len);
 }
 
 /*------------------状态标志------------------*/
@@ -360,7 +285,7 @@ void SP_StreamProcess(SP_Context_t* ctx)
         uint16_t remaining = SP_MAX_DATA_LEN - data_len;
         if(remaining < 8) break;
         uint16_t value_len = 0;
-        if(SP_ReadVariable(ctx, ctx->stream.var_indices[i], &data[data_len], &value_len) == 0)
+        if(VarRead(ctx->var_ctx, ctx->stream.var_indices[i], &data[data_len], &value_len) == 0)
             data_len += value_len;
     }
 
@@ -369,8 +294,6 @@ void SP_StreamProcess(SP_Context_t* ctx)
     if(ctx->stream.period_ms > 0)
         ctx->stream.next_send_time_ms = now + ctx->stream.period_ms;
 }
-
-/*------------------通信看门狗------------------*/
 
 /// @brief 通信看门狗检查 (主循环中调用)
 /// @param ctx 协议上下文
@@ -400,14 +323,15 @@ void SP_WatchdogCheck(SP_Context_t* ctx)
         ctx->watchdog_trigger_fn(ctx);
 }
 
-/*------------------初始化与注册------------------*/
-
 /// @brief 初始化协议上下文
 /// @param ctx 协议上下文
 /// @param device_addr 本设备地址
 /// @param rx_buf 接收环形缓冲区
 /// @param tx_buf 发送环形缓冲区
-void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_buf)
+void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_buf,
+             const SP_CmdInfo_t* cmd_table, uint8_t cmd_count,
+             SP_GetStatusFlagsFn_t get_flags, SP_WatchdogTriggerFn_t wdg_trigger,
+             VarContext_t* vctx)
 {
     memset(ctx, 0, sizeof(SP_Context_t));
     ctx->state = SP_STATE_START;
@@ -415,16 +339,24 @@ void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_
     ctx->rx_buffer = rx_buf;
     ctx->tx_buffer = tx_buf;
     ctx->stream.period_ms = 0xFFFF;
-}
 
-/// @brief 注册变量映射表
-/// @param ctx 协议上下文
-/// @param map 变量信息表
-/// @param count 表条目数
-void SP_RegisterVarMap(SP_Context_t* ctx, const SP_VarInfo_t* map, uint8_t count)
-{
-    ctx->var_map = map;
-    ctx->var_count = count;
+    /* 指向共享变量上下文 */
+    ctx->var_ctx = vctx;
+
+    /* 注册命令表 */
+    ctx->cmd_table = cmd_table;
+    ctx->cmd_count = cmd_count;
+
+    /* 注册应用层回调 */
+    ctx->get_status_flags_fn = get_flags;
+    ctx->watchdog_trigger_fn = wdg_trigger;
+    ctx->get_time_fn = GetNowTime_ms;
+
+    /* 初始化时间戳 */
+    SP_Time_t now = GetNowTime_ms();
+    ctx->boot_time_ms = now;
+    ctx->last_valid_frame_time_ms = now;
+    ctx->last_rx_byte_time_ms = now;
 }
 
 /// @brief 注册命令处理表 (表须按 cmd 升序排列)

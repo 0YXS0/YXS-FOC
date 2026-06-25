@@ -9,10 +9,7 @@
 #include "CAN.h"
 #include "Log.h"
 
-/*------------------外部引用------------------*/
 extern MotorInfo motor;
-
-/*------------------串口协议: 变量读写辅助函数------------------*/
 
 static uint8_t spv_read_warning(const void* addr, uint8_t type, uint8_t* out, uint16_t* out_len)
 {
@@ -60,82 +57,81 @@ static uint8_t spv_read_logs(const void* addr, uint8_t type, uint8_t* out, uint1
 #define M_OFF_SP(field)      (offsetof(MotorInfo, sp) + offsetof(SP_Context_t, field))
 
 /*------------------变量映射表 (按协议索引 0-68)------------------*/
-static const SP_VarInfo_t sp_var_map[ ] = {
-    [0] = { SP_TYPE_UINT8,   1, M_OFF(MotorID),                   NULL, NULL },         // 电机ID
-    [1] = { SP_TYPE_UINT8,   0, M_OFF(PolePairs),                 NULL, NULL },         // 电机极对数
-    [2] = { SP_TYPE_INT8,    0, M_OFF(Direction),                 NULL, NULL },         // 电机转向
-    [3] = { SP_TYPE_INT16,   1, M_OFF(ReductionRatio),            NULL, NULL },         // 减速器减速比
-    [4] = { SP_TYPE_UINT32,  0, M_OFF(MAXPulse),                  NULL, NULL },         // PWM最大计数值
-    [5] = { SP_TYPE_FLOAT,   0, M_OFF(Resistance),                NULL, NULL },         // 电机相电阻
-    [6] = { SP_TYPE_FLOAT,   0, M_OFF(Inductance),                NULL, NULL },         // 电机相电感
-    [7] = { SP_TYPE_FLOAT,   0, M_OFF(MaxCurrent),                NULL, NULL },         // 最大电流
-    [8] = { SP_TYPE_FLOAT,   0, M_OFF(MaxSpeed),                  NULL, NULL },         // 最大速度
-    [9] = { SP_TYPE_UINT8,   0, M_OFF(CurMode),                   NULL, NULL },         // 当前模式
-    [10] = { SP_TYPE_UINT8,  1, M_OFF(NextMode),                  NULL, NULL },         // 目标模式
-    [11] = { SP_TYPE_FLOAT,  0, M_OFF(Udc),                       NULL, NULL },         // 母线电压
-    [12] = { SP_TYPE_FLOAT,  0, M_OFF(Temp),                      NULL, NULL },         // 温度
-    [13] = { SP_TYPE_UINT16, 0, M_OFF(WarningInfo),   spv_read_warning, NULL },         // 警告信息
-    [14] = { SP_TYPE_UINT16, 0, M_OFF(ErrorInfo),       spv_read_error, NULL },         // 错误信息
-    // [15] = { SP_TYPE_UINT8,  0, NULL,         spv_read_detect_progress, NULL },         // 检测进度
-    // [16] = { SP_TYPE_UINT16, 0, NULL,          spv_read_detect_elapsed, NULL },         // 检测已用时间
-    [17] = { SP_TYPE_FLOAT,  1, M_OFF(TargetCurrent),             NULL, NULL },         // 目标电流
-    [18] = { SP_TYPE_FLOAT,  1, M_OFF(LimitCurrent),              NULL, NULL },         // 限制电流
-    [19] = { SP_TYPE_FLOAT,  0, M_OFF(Ia),                        NULL, NULL },         // U相电流
-    [20] = { SP_TYPE_FLOAT,  0, M_OFF(Ib),                        NULL, NULL },         // V相电流
-    [21] = { SP_TYPE_FLOAT,  0, M_OFF(Ic),                        NULL, NULL },         // W相电流
-    [22] = { SP_TYPE_FLOAT,  0, M_OFF(Ialpha),                    NULL, NULL },         // α轴电流
-    [23] = { SP_TYPE_FLOAT,  0, M_OFF(Ibeta),                     NULL, NULL },         // β轴电流
-    [24] = { SP_TYPE_FLOAT,  0, M_OFF(Id),                        NULL, NULL },         // d轴电流
-    [25] = { SP_TYPE_FLOAT,  0, M_OFF(Iq),                        NULL, NULL },         // q轴电流
-    [26] = { SP_TYPE_FLOAT,  0, M_OFF(AxisSpeed),                 NULL, NULL },         // 输出轴速度
-    [27] = { SP_TYPE_FLOAT,  1, M_OFF(TargetSpeed),               NULL, NULL },         // 目标速度
-    [28] = { SP_TYPE_FLOAT,  1, M_OFF(AxisTargetSpeed),           NULL, NULL },         // 输出轴目标速度
-    [29] = { SP_TYPE_FLOAT,  1, M_OFF(LimitSpeed),                NULL, NULL },         // 限制速度
-    [30] = { SP_TYPE_FLOAT,  1, M_OFF(AxisLimitSpeed),            NULL, NULL },         // 输出轴限制速度
-    [31] = { SP_TYPE_FLOAT,  0, M_OFF(Angle),                     NULL, NULL },         // 电角度
-    [32] = { SP_TYPE_FLOAT,  1, M_OFF(TargetAngle),               NULL, NULL },         // 目标电角度
-    [33] = { SP_TYPE_FLOAT,  0, M_OFF(AxisAngle),                 NULL, NULL },         // 输出轴单圈角度
-    [34] = { SP_TYPE_FLOAT,  0, M_OFF(AxisAccAngle),              NULL, NULL },         // 输出轴累积角度
-    [35] = { SP_TYPE_FLOAT,  1, M_OFF(AxisTargetAngle),           NULL, NULL },         // 输出轴目标角度
-    [36] = { SP_TYPE_FLOAT,  0, M_OFF(Ualpha),                    NULL, NULL },         // α轴电压
-    [37] = { SP_TYPE_FLOAT,  0, M_OFF(Ubeta),                     NULL, NULL },         // β轴电压
-    [38] = { SP_TYPE_FLOAT,  0, M_OFF(Uq),                        NULL, NULL },         // q轴电压
-    [39] = { SP_TYPE_FLOAT,  0, M_OFF(Ud),                        NULL, NULL },         // d轴电压
-    [40] = { SP_TYPE_FLOAT,  0, M_OFF(Ua),                        NULL, NULL },         // U相电压
-    [41] = { SP_TYPE_FLOAT,  0, M_OFF(Ub),                        NULL, NULL },         // V相电压
-    [42] = { SP_TYPE_FLOAT,  0, M_OFF(Uc),                        NULL, NULL },         // W相电压
-    [43] = { SP_TYPE_UINT32, 0, M_OFF(PulseA),                    NULL, NULL },         // U相PWM
-    [44] = { SP_TYPE_UINT32, 0, M_OFF(PulseB),                    NULL, NULL },         // V相PWM
-    [45] = { SP_TYPE_UINT32, 0, M_OFF(PulseC),                    NULL, NULL },         // W相PWM
-    // [46] = { SP_TYPE_FLOAT,  1, NULL, spv_read_openloop_angle,    spv_write_openloop},  // 开环目标角度
-    [47] = { SP_TYPE_UINT8,  1, M_OFF(IsOpenAntiCoggingFlag),     NULL, NULL },         // 抗齿槽开关
-    [48] = { SP_TYPE_UINT8,  0, M_OFF(AnticoggingCalibratedFlag), NULL, NULL },         // 抗齿槽已校准
-    [49] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoIQ, Kp),         NULL, NULL },         // q轴电流环Kp
-    [50] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoIQ, Ki),         NULL, NULL },         // q轴电流环Ki
-    [51] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoIQ, Kd),         NULL, NULL },         // q轴电流环Kd
-    [52] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoID, Kp),         NULL, NULL },         // d轴电流环Kp
-    [53] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoID, Ki),         NULL, NULL },         // d轴电流环Ki
-    [54] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoID, Kd),         NULL, NULL },         // d轴电流环Kd
-    [55] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoSpeed, Kp),      NULL, NULL },         // 速度环Kp
-    [56] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoSpeed, Ki),      NULL, NULL },         // 速度环Ki
-    [57] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoSpeed, Kd),      NULL, NULL },         // 速度环Kd
-    [58] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoPosition, Kp),   NULL, NULL },         // 位置环Kp
-    [59] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoPosition, Ki),   NULL, NULL },         // 位置环Ki
-    [60] = { SP_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoPosition, Kd),   NULL, NULL },         // 位置环Kd
-    [61] = { SP_TYPE_UINT8,  1, M_OFF(HeartbeatFlag),             NULL, NULL },         // CAN心跳开关
-    [62] = { SP_TYPE_UINT8,  1, M_OFF(HeartbeatCycle),            NULL, NULL },         // CAN心跳周期
-    [63] = { SP_TYPE_UINT8,  1, M_OFF(Interface4PMode),           NULL, NULL },         // 4P接口模式
-    [64] = { SP_TYPE_UINT16, 1, M_OFF_SP(watchdog_timeout_ms),    NULL, NULL },         // 通信看门狗超时
-    [65] = { SP_TYPE_UINT32, 0, M_OFF_SP(valid_frame_count),      NULL, NULL },         // 有效帧计数
-    [66] = { SP_TYPE_UINT32, 0, M_OFF_SP(crc_error_count),        NULL, NULL },         // CRC错误计数
-    [67] = { SP_TYPE_ARRAY,  1, 0,                 spv_read_sysconfig, NULL },         // SystemConfigInfo
-    [68] = { SP_TYPE_ARRAY,  0, 0,                      spv_read_logs, NULL },         // LogDatas
+const VarInfo_t var_map[ ] = {
+    [0] = { VAR_TYPE_UINT8,   1, M_OFF(MotorID),                   NULL, NULL },         // 电机ID
+    [1] = { VAR_TYPE_UINT8,   0, M_OFF(PolePairs),                 NULL, NULL },         // 电机极对数
+    [2] = { VAR_TYPE_INT8,    0, M_OFF(Direction),                 NULL, NULL },         // 电机转向
+    [3] = { VAR_TYPE_INT16,   1, M_OFF(ReductionRatio),            NULL, NULL },         // 减速器减速比
+    [4] = { VAR_TYPE_UINT32,  0, M_OFF(MAXPulse),                  NULL, NULL },         // PWM最大计数值
+    [5] = { VAR_TYPE_FLOAT,   0, M_OFF(Resistance),                NULL, NULL },         // 电机相电阻
+    [6] = { VAR_TYPE_FLOAT,   0, M_OFF(Inductance),                NULL, NULL },         // 电机相电感
+    [7] = { VAR_TYPE_FLOAT,   0, M_OFF(MaxCurrent),                NULL, NULL },         // 最大电流
+    [8] = { VAR_TYPE_FLOAT,   0, M_OFF(MaxSpeed),                  NULL, NULL },         // 最大速度
+    [9] = { VAR_TYPE_UINT8,   0, M_OFF(CurMode),                   NULL, NULL },         // 当前模式
+    [10] = { VAR_TYPE_UINT8,  1, M_OFF(NextMode),                  NULL, NULL },         // 目标模式
+    [11] = { VAR_TYPE_FLOAT,  0, M_OFF(Udc),                       NULL, NULL },         // 母线电压
+    [12] = { VAR_TYPE_FLOAT,  0, M_OFF(Temp),                      NULL, NULL },         // 温度
+    [13] = { VAR_TYPE_UINT16, 0, M_OFF(WarningInfo),   spv_read_warning, NULL },         // 警告信息
+    [14] = { VAR_TYPE_UINT16, 0, M_OFF(ErrorInfo),       spv_read_error, NULL },         // 错误信息
+    // [15] = { VAR_TYPE_UINT8,  0, NULL,         spv_read_detect_progress, NULL },         // 检测进度
+    // [16] = { VAR_TYPE_UINT16, 0, NULL,          spv_read_detect_elapsed, NULL },         // 检测已用时间
+    [17] = { VAR_TYPE_FLOAT,  1, M_OFF(TargetCurrent),             NULL, NULL },         // 目标电流
+    [18] = { VAR_TYPE_FLOAT,  1, M_OFF(LimitCurrent),              NULL, NULL },         // 限制电流
+    [19] = { VAR_TYPE_FLOAT,  0, M_OFF(Ia),                        NULL, NULL },         // U相电流
+    [20] = { VAR_TYPE_FLOAT,  0, M_OFF(Ib),                        NULL, NULL },         // V相电流
+    [21] = { VAR_TYPE_FLOAT,  0, M_OFF(Ic),                        NULL, NULL },         // W相电流
+    [22] = { VAR_TYPE_FLOAT,  0, M_OFF(Ialpha),                    NULL, NULL },         // α轴电流
+    [23] = { VAR_TYPE_FLOAT,  0, M_OFF(Ibeta),                     NULL, NULL },         // β轴电流
+    [24] = { VAR_TYPE_FLOAT,  0, M_OFF(Id),                        NULL, NULL },         // d轴电流
+    [25] = { VAR_TYPE_FLOAT,  0, M_OFF(Iq),                        NULL, NULL },         // q轴电流
+    [26] = { VAR_TYPE_FLOAT,  0, M_OFF(AxisSpeed),                 NULL, NULL },         // 输出轴速度
+    [27] = { VAR_TYPE_FLOAT,  1, M_OFF(TargetSpeed),               NULL, NULL },         // 目标速度
+    [28] = { VAR_TYPE_FLOAT,  1, M_OFF(AxisTargetSpeed),           NULL, NULL },         // 输出轴目标速度
+    [29] = { VAR_TYPE_FLOAT,  1, M_OFF(LimitSpeed),                NULL, NULL },         // 限制速度
+    [30] = { VAR_TYPE_FLOAT,  1, M_OFF(AxisLimitSpeed),            NULL, NULL },         // 输出轴限制速度
+    [31] = { VAR_TYPE_FLOAT,  0, M_OFF(Angle),                     NULL, NULL },         // 电角度
+    [32] = { VAR_TYPE_FLOAT,  1, M_OFF(TargetAngle),               NULL, NULL },         // 目标电角度
+    [33] = { VAR_TYPE_FLOAT,  0, M_OFF(AxisAngle),                 NULL, NULL },         // 输出轴单圈角度
+    [34] = { VAR_TYPE_FLOAT,  0, M_OFF(AxisAccAngle),              NULL, NULL },         // 输出轴累积角度
+    [35] = { VAR_TYPE_FLOAT,  1, M_OFF(AxisTargetAngle),           NULL, NULL },         // 输出轴目标角度
+    [36] = { VAR_TYPE_FLOAT,  0, M_OFF(Ualpha),                    NULL, NULL },         // α轴电压
+    [37] = { VAR_TYPE_FLOAT,  0, M_OFF(Ubeta),                     NULL, NULL },         // β轴电压
+    [38] = { VAR_TYPE_FLOAT,  0, M_OFF(Uq),                        NULL, NULL },         // q轴电压
+    [39] = { VAR_TYPE_FLOAT,  0, M_OFF(Ud),                        NULL, NULL },         // d轴电压
+    [40] = { VAR_TYPE_FLOAT,  0, M_OFF(Ua),                        NULL, NULL },         // U相电压
+    [41] = { VAR_TYPE_FLOAT,  0, M_OFF(Ub),                        NULL, NULL },         // V相电压
+    [42] = { VAR_TYPE_FLOAT,  0, M_OFF(Uc),                        NULL, NULL },         // W相电压
+    [43] = { VAR_TYPE_UINT32, 0, M_OFF(PulseA),                    NULL, NULL },         // U相PWM
+    [44] = { VAR_TYPE_UINT32, 0, M_OFF(PulseB),                    NULL, NULL },         // V相PWM
+    [45] = { VAR_TYPE_UINT32, 0, M_OFF(PulseC),                    NULL, NULL },         // W相PWM
+    // [46] = { VAR_TYPE_FLOAT,  1, NULL, spv_read_openloop_angle,    spv_write_openloop},  // 开环目标角度
+    [47] = { VAR_TYPE_UINT8,  1, M_OFF(IsOpenAntiCoggingFlag),     NULL, NULL },         // 抗齿槽开关
+    [48] = { VAR_TYPE_UINT8,  0, M_OFF(AnticoggingCalibratedFlag), NULL, NULL },         // 抗齿槽已校准
+    [49] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoIQ, Kp),         NULL, NULL },         // q轴电流环Kp
+    [50] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoIQ, Ki),         NULL, NULL },         // q轴电流环Ki
+    [51] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoIQ, Kd),         NULL, NULL },         // q轴电流环Kd
+    [52] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoID, Kp),         NULL, NULL },         // d轴电流环Kp
+    [53] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoID, Ki),         NULL, NULL },         // d轴电流环Ki
+    [54] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoID, Kd),         NULL, NULL },         // d轴电流环Kd
+    [55] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoSpeed, Kp),      NULL, NULL },         // 速度环Kp
+    [56] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoSpeed, Ki),      NULL, NULL },         // 速度环Ki
+    [57] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoSpeed, Kd),      NULL, NULL },         // 速度环Kd
+    [58] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoPosition, Kp),   NULL, NULL },         // 位置环Kp
+    [59] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoPosition, Ki),   NULL, NULL },         // 位置环Ki
+    [60] = { VAR_TYPE_FLOAT,  1, M_OFF_PID(PIDInfoPosition, Kd),   NULL, NULL },         // 位置环Kd
+    [61] = { VAR_TYPE_UINT8,  1, M_OFF(HeartbeatFlag),             NULL, NULL },         // CAN心跳开关
+    [62] = { VAR_TYPE_UINT8,  1, M_OFF(HeartbeatCycle),            NULL, NULL },         // CAN心跳周期
+    [63] = { VAR_TYPE_UINT8,  1, M_OFF(Interface4PMode),           NULL, NULL },         // 4P接口模式
+    [64] = { VAR_TYPE_UINT16, 1, M_OFF_SP(watchdog_timeout_ms),    NULL, NULL },         // 通信看门狗超时
+    [65] = { VAR_TYPE_UINT32, 0, M_OFF_SP(valid_frame_count),      NULL, NULL },         // 有效帧计数
+    [66] = { VAR_TYPE_UINT32, 0, M_OFF_SP(crc_error_count),        NULL, NULL },         // CRC错误计数
+    [67] = { VAR_TYPE_ARRAY,  1, 0,                 spv_read_sysconfig, NULL },         // SystemConfigInfo
+    [68] = { VAR_TYPE_ARRAY,  0, 0,                      spv_read_logs, NULL },         // LogDatas
 };
-#define SP_VAR_COUNT (sizeof(sp_var_map) / sizeof(sp_var_map[0]))
+const uint8_t VAR_COUNT = (sizeof(var_map) / sizeof(var_map[0]));
 
-/** @brief 通过 ctx->var_base 获取父 MotorInfo 指针 */
-#define SP_PARENT(ctx) ((MotorInfo*)((ctx)->var_base))
-#define CAN_PARENT(ctx) ((MotorInfo*)((ctx)->var_base))
+/** @brief 通过 ctx->var_ctx->var_base 获取父 MotorInfo 指针（CAN和SP通用） */
+#define PARENT(ctx) ((MotorInfo*)((ctx)->var_ctx->var_base))
 
 /*------------------CAN 命令处理函数------------------*/
 
@@ -145,7 +141,7 @@ static void CAN_CmdEmergencyStop(CAN_Context_t* ctx, can_receive_message_struct*
     if(msg->rx_dlen < 4) return;
     uint32_t magic = *(uint32_t*)msg->rx_data;
     if(magic != 0x53544F50) return;
-    MotorInfo* m = CAN_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
     ClosePWM();
     m->NextMode = MM_NULL;
 }
@@ -191,7 +187,7 @@ static void CAN_CmdConnectResponse(CAN_Context_t* ctx, can_receive_message_struc
                     | ((uint32_t)msg->rx_data[2] << 16) | ((uint32_t)msg->rx_data[3] << 24);
     if(rx_uid != uid[0]) return;
 
-    MotorInfo* m = CAN_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
     uint8_t assigned_id = msg->rx_data[4];
     if(assigned_id >= 0x01 && assigned_id <= 0x3F)
     {
@@ -201,7 +197,7 @@ static void CAN_CmdConnectResponse(CAN_Context_t* ctx, can_receive_message_struc
         ctx->conn_retry_count = 0;
         ctx->conn_next_retry_ms = 0;
         CAN_ReconfigFilter(ctx, CAN_STATE_CONNECTED);
-        CAN_SendHeartbeat(ctx);
+        CAN_SendHeartbeat(ctx, m->CurMode, m->ErrorInfo.us);
     }
     else
     {
@@ -235,7 +231,7 @@ static void CAN_CmdHostConnect(CAN_Context_t* ctx, can_receive_message_struct* m
                     | ((uint32_t)msg->rx_data[2] << 16) | ((uint32_t)msg->rx_data[3] << 24);
     if(rx_uid != uid[0]) return;
 
-    MotorInfo* m = CAN_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
     uint8_t assigned_id = msg->rx_data[4];
     if(assigned_id >= 0x01 && assigned_id <= 0x3F)
     {
@@ -245,29 +241,29 @@ static void CAN_CmdHostConnect(CAN_Context_t* ctx, can_receive_message_struct* m
         ctx->conn_retry_count = 0;
         ctx->conn_next_retry_ms = 0;
         CAN_ReconfigFilter(ctx, CAN_STATE_CONNECTED);
-        CAN_SendHeartbeat(ctx);
+        CAN_SendHeartbeat(ctx, m->CurMode, m->ErrorInfo.us);
     }
 }
 
 /// @brief 0x08 读取变量
 static void CAN_CmdReadVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
 {
-    MotorInfo* m = CAN_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
     uint8_t resp[8];
     uint8_t resp_len = 0;
 
     for(uint8_t i = 0; i < msg->rx_dlen; i++)
     {
         uint8_t idx = msg->rx_data[i];
-        if(idx >= SP_VAR_COUNT) continue;
+        if(idx >= VAR_COUNT) continue;
 
-        uint8_t type_size = SP_VarTypeSize(m->sp.var_map[idx].type);
+        uint8_t type_size = VarTypeSize(ctx->var_ctx->var_map[idx].type);
         if(type_size == 0 || type_size > 4) continue;
 
         if(resp_len + type_size > 8) break;
 
         uint16_t value_len = type_size;
-        if(SP_ReadVariable(&m->sp, idx, &resp[resp_len], &value_len) != 0)
+        if(VarRead(ctx->var_ctx, idx, &resp[resp_len], &value_len) != 0)
             continue;
 
         resp_len += (uint8_t)value_len;
@@ -286,14 +282,14 @@ static void CAN_CmdWriteVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
     if(msg->rx_dlen < 2) return;
 
     uint8_t var_idx = msg->rx_data[0];
-    if(var_idx >= SP_VAR_COUNT)
+    if(var_idx >= VAR_COUNT)
     {
         CAN_SendWriteResponse(ctx, CanCmd_WriteVar, 0x02);
         return;
     }
 
-    MotorInfo* m = CAN_PARENT(ctx);
-    uint8_t type_size = SP_VarTypeSize(m->sp.var_map[var_idx].type);
+    MotorInfo* m = PARENT(ctx);
+    uint8_t type_size = VarTypeSize(ctx->var_ctx->var_map[var_idx].type);
     if(type_size == 0)
     {
         CAN_SendWriteResponse(ctx, CanCmd_WriteVar, 0x01);
@@ -307,7 +303,7 @@ static void CAN_CmdWriteVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
         return;
     }
 
-    uint8_t result = SP_WriteVariable(&m->sp, var_idx, &msg->rx_data[1], type_size);
+    uint8_t result = VarWrite(ctx->var_ctx, var_idx, &msg->rx_data[1], type_size);
     if(result == 0 && var_idx == 0)
         m->sp.device_addr = m->MotorID;
 
@@ -318,7 +314,7 @@ static void CAN_CmdWriteVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
 static void CAN_CmdSaveConfig(CAN_Context_t* ctx, can_receive_message_struct* msg)
 {
     (void)msg;
-    MotorInfo* m = CAN_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
     uint8_t result = 0;
 
     ClosePWM();
@@ -366,14 +362,8 @@ static void CAN_CmdDisconnect(CAN_Context_t* ctx, can_receive_message_struct* ms
 
 /*------------------CAN 命令分派表------------------*/
 
-typedef struct
-{
-    uint8_t cmd;
-    void (*handler)(CAN_Context_t* ctx, can_receive_message_struct* msg);
-} CAN_CmdEntry_t;
-
 /* 按 cmd 升序排列 (供二分查找) */
-static const CAN_CmdEntry_t can_cmd_table[] = {
+const CAN_CmdEntry_t can_cmd_table[ ] = {
     { CanCmd_EmergencyStop,   CAN_CmdEmergencyStop },
     { CanCmd_HostBroadcast,   CAN_CmdHostBroadcast },
     { CanCmd_SoftReset,       CAN_CmdSoftReset },
@@ -386,33 +376,14 @@ static const CAN_CmdEntry_t can_cmd_table[] = {
     { CanCmd_SaveConfig,      CAN_CmdSaveConfig },
     { CanCmd_Disconnect,      CAN_CmdDisconnect },
 };
-#define CAN_CMD_COUNT (sizeof(can_cmd_table) / sizeof(can_cmd_table[0]))
-
-/*------------------CAN 命令解析------------------*/
-
-/// @brief CAN命令解析 (主循环调用, 二分查找分派)
-void CanCommandAnalyze(CAN_Context_t* ctx, can_receive_message_struct* msg)
-{
-    uint8_t cmd = msg->rx_sfid & 0x1F;
-    uint8_t lo = 0, hi = CAN_CMD_COUNT;
-    while(lo < hi)
-    {
-        uint8_t mid = (lo + hi) >> 1;
-        if(can_cmd_table[mid].cmd < cmd)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    if(lo < CAN_CMD_COUNT && can_cmd_table[lo].cmd == cmd)
-        can_cmd_table[lo].handler(ctx, msg);
-}
+const uint8_t CAN_CMD_COUNT = (sizeof(can_cmd_table) / sizeof(can_cmd_table[0]));
 
 void CAN_WatchdogCheck(CAN_Context_t* ctx)
 {
     if(!ctx->can_watchdog_triggered) return;
     ctx->can_watchdog_triggered = 0;
 
-    MotorInfo* m = (MotorInfo*)ctx->var_base;
+    MotorInfo* m = PARENT(ctx);
     switch(m->CurMode)
     {
     case MM_CurrentControl:
@@ -439,7 +410,6 @@ void CAN_WatchdogCheck(CAN_Context_t* ctx)
     Log_Error(LogIndex_Wdg_Timeout);
     { uint8_t reason = 0; SP_EventNotify(&m->sp, SP_EVENT_WDG_TIMEOUT, &reason, 1); }
 }
-/*------------------命令处理函数------------------*/
 
 /// @brief 处理 0x00 紧急停止
 static void SP_CmdEmergencyStop(SP_Context_t* ctx)
@@ -449,7 +419,7 @@ static void SP_CmdEmergencyStop(SP_Context_t* ctx)
     if(magic != 0x53544F50) return;
 
     ClosePWM( );
-    SP_PARENT(ctx)->NextMode = MM_NULL;
+    PARENT(ctx)->NextMode = MM_NULL;
 }
 
 /// @brief 处理 0x03 保存配置
@@ -457,7 +427,7 @@ static void SP_CmdSave(SP_Context_t* ctx)
 {
     uint8_t resp[2];
     uint8_t result = 0;
-    MotorInfo* m = SP_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
 
     ClosePWM( );
     m->TargetCurrent = 0.0f;
@@ -508,14 +478,14 @@ static void SP_CmdWriteVar(SP_Context_t* ctx)
         uint8_t var_idx = ctx->frame_data[pos++];
         remaining--;
 
-        if(var_idx >= SP_VAR_COUNT)
+        if(var_idx >= VAR_COUNT)
         {
             resp[resp_len++] = var_idx;
             resp[resp_len++] = SP_NAK_INVALID_INDEX;
             break;
         }
 
-        uint8_t type_size = SP_VarTypeSize(ctx->var_map[var_idx].type);
+        uint8_t type_size = VarTypeSize(ctx->var_ctx->var_map[var_idx].type);
         if(type_size == 0)
         {/// 变长类型暂不支持批量写入
             resp[resp_len++] = var_idx;
@@ -530,12 +500,12 @@ static void SP_CmdWriteVar(SP_Context_t* ctx)
             break;
         }
 
-        uint8_t r = SP_WriteVariable(ctx, var_idx, &ctx->frame_data[pos], type_size);
+        uint8_t r = VarWrite(ctx->var_ctx, var_idx, &ctx->frame_data[pos], type_size);
         pos += type_size;
         remaining -= type_size;
 
         if(var_idx == 0)
-            ctx->device_addr = SP_PARENT(ctx)->MotorID;  // 同步更新设备地址，确保后续通信正确
+            ctx->device_addr = PARENT(ctx)->MotorID;  // 同步更新设备地址，确保后续通信正确
 
         resp[resp_len++] = var_idx;
         resp[resp_len++] = r;
@@ -558,7 +528,7 @@ static void SP_CmdReadVar(SP_Context_t* ctx)
         uint16_t remaining = SP_MAX_DATA_LEN - data_len;
         if(remaining < 8) break;
 
-        if(SP_ReadVariable(ctx, idx, &resp[1 + data_len], &value_len) == 0)
+        if(VarRead(ctx->var_ctx, idx, &resp[1 + data_len], &value_len) == 0)
             data_len += value_len;
         else // 读取失败时直接返回，防止返回错位数据
             break;
@@ -640,7 +610,7 @@ static void SP_CmdStreamCfg(SP_Context_t* ctx)
     uint16_t total = 1;
     for(uint8_t i = 0; i < var_count; i++)
     {
-        uint8_t sz = SP_VarTypeSize(ctx->var_map[ctx->stream.var_indices[i]].type);
+        uint8_t sz = VarTypeSize(ctx->var_ctx->var_map[ctx->stream.var_indices[i]].type);
         total += (sz > 0) ? sz : 4;
     }
     ctx->stream.frame_data_size = total;
@@ -665,7 +635,7 @@ static void SP_CmdBatchRead(SP_Context_t* ctx)
         uint16_t remaining = SP_MAX_DATA_LEN - data_len;
         if(remaining < 8) break;
 
-        if(SP_ReadVariable(ctx, ctx->stream.var_indices[i], &data[1 + data_len], &value_len) == 0)
+        if(VarRead(ctx->var_ctx, ctx->stream.var_indices[i], &data[1 + data_len], &value_len) == 0)
             data_len += value_len;
         else // 读取失败直接返回，防止返回错位数据
             break;
@@ -698,7 +668,7 @@ static void SP_CmdLongRead(SP_Context_t* ctx)
 
     uint8_t  var_idx  = ctx->frame_data[0];
     uint16_t read_len = ctx->frame_data[1] | ((uint16_t)ctx->frame_data[2] << 8);
-    const SP_VarInfo_t* v = &ctx->var_map[var_idx];
+    const SP_VarInfo_t* v = &ctx->var_ctx->var_map[var_idx];
 
     if(!v->read_fn)
     {
@@ -730,7 +700,7 @@ static void SP_CmdLongRead(SP_Context_t* ctx)
         resp[2] = frag;
 
         uint16_t actual = chunk;
-        v->read_fn((const uint8_t*)ctx->var_base + v->offset + off, v->type, &resp[3], &actual);
+        v->read_fn((const uint8_t*)ctx->var_ctx->var_base + v->offset + off, v->type, &resp[3], &actual);
 
         SP_SendFrame(ctx, ctx->frame_from, SP_CMD_LONG_READ_RESP, ctx->frame_seqid,
             resp, (uint8_t)(3 + actual));
@@ -750,12 +720,12 @@ static void SP_CmdLongWrite(SP_Context_t* ctx)
     uint8_t  total_frags = ctx->frame_data[3];
     uint8_t  frag_seq    = ctx->frame_data[4];
     uint16_t frag_len    = ctx->frame_len - 5;
-    const SP_VarInfo_t* v = &ctx->var_map[var_idx];
+    const SP_VarInfo_t* v = &ctx->var_ctx->var_map[var_idx];
 
     if(!v->write_fn) { SP_SendNak(ctx, SP_NAK_UNSUPPORTED_CMD); return; }
 
     uint16_t off = (uint16_t)frag_seq * SP_LONG_WRITE_CHUNK;
-    uint8_t result = v->write_fn((uint8_t*)ctx->var_base + v->offset + off,
+    uint8_t result = v->write_fn((uint8_t*)ctx->var_ctx->var_base + v->offset + off,
         v->type, &ctx->frame_data[5], frag_len);
 
     uint8_t resp[2] = { SP_GetStatusFlags(ctx), result };
@@ -767,7 +737,7 @@ static void SP_CmdLongWrite(SP_Context_t* ctx)
 /// @brief 处理 0x09 设备发现 (广播)
 static void SP_CmdDiscovery(SP_Context_t* ctx)
 {
-    MotorInfo* m = SP_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
 
     for(uint8_t i = 0; i < ctx->frame_len; i++)
     {
@@ -799,13 +769,13 @@ static void SP_CmdUIDWrite(SP_Context_t* ctx)
     uint8_t var_idx = ctx->frame_data[0];
 
     /* 获取变量类型确定 value 长度 */
-    if(var_idx >= SP_VAR_COUNT)
+    if(var_idx >= VAR_COUNT)
     {
         SP_SendNak(ctx, SP_NAK_INVALID_INDEX);
         return;
     }
 
-    uint8_t type_size = SP_VarTypeSize(ctx->var_map[var_idx].type);
+    uint8_t type_size = VarTypeSize(ctx->var_ctx->var_map[var_idx].type);
     if(type_size == 0)
     {
         SP_SendNak(ctx, SP_NAK_UNSUPPORTED_CMD);
@@ -825,7 +795,7 @@ static void SP_CmdUIDWrite(SP_Context_t* ctx)
         return;  // UID 不匹配，不回复
 
     /* UID 匹配，执行单变量写入 */
-    uint8_t result = SP_WriteVariable(ctx, var_idx, &ctx->frame_data[1], type_size);
+    uint8_t result = VarWrite(ctx->var_ctx, var_idx, &ctx->frame_data[1], type_size);
 
     uint8_t resp[2] = { SP_GetStatusFlags(ctx), result };
     SP_SendFrame(ctx, ctx->frame_from, SP_CMD_UID_WRITE_RESP, ctx->frame_seqid, resp, 2);
@@ -859,18 +829,18 @@ static void SP_CmdEventCfg(SP_Context_t* ctx)
 
 /*------------------应用层回调 (供协议框架) ------------------*/
 
-static uint8_t sp_get_status_flags(const SP_Context_t* ctx)
+uint8_t sp_get_status_flags(const SP_Context_t* ctx)
 {
-    MotorInfo* m = SP_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
     uint8_t f = 0;
     if(m->WarningInfo.us) f |= SP_FLAG_WARNING;
     if(m->ErrorInfo.us)   f |= SP_FLAG_ERROR;
     return f;
 }
 
-static void sp_watchdog_trigger(const SP_Context_t* ctx)
+void sp_watchdog_trigger(const SP_Context_t* ctx)
 {
-    MotorInfo* m = SP_PARENT(ctx);
+    MotorInfo* m = PARENT(ctx);
     switch(m->CurMode)
     {
     case MM_CurrentControl:
@@ -904,7 +874,7 @@ static void sp_watchdog_trigger(const SP_Context_t* ctx)
 /*------------------命令表------------------*/
 
 /* 命令表须按 cmd 升序排列 (供二分查找) */
-static const SP_CmdInfo_t sp_cmd_table[ ] = {
+const SP_CmdInfo_t sp_cmd_table[ ] = {
     { SP_CMD_EMERGENCY_STOP, SP_CMD_FLAG_NONE,  SP_CmdEmergencyStop },  /* 0x00 */
     { SP_CMD_UID_WRITE,      SP_CMD_FLAG_WRITE, SP_CmdUIDWrite },       /* 0x01 */
     { SP_CMD_SAVE,           SP_CMD_FLAG_WRITE, SP_CmdSave },           /* 0x03 */
@@ -919,22 +889,4 @@ static const SP_CmdInfo_t sp_cmd_table[ ] = {
     { SP_CMD_EVENT_CFG,      SP_CMD_FLAG_NONE,  SP_CmdEventCfg },       /* 0x1F */
     { SP_CMD_PING,           SP_CMD_FLAG_NONE,  SP_CmdPing },           /* 0x21 */
 };
-#define SP_CMD_COUNT (sizeof(sp_cmd_table) / sizeof(sp_cmd_table[0]))
-
-/*------------------注册函数------------------*/
-
-/// @brief 注册串口协议的应用层命令、变量映射表和回调
-void SP_RegisterAppCommands(SP_Context_t* ctx)
-{
-    SP_RegisterVarMap(ctx, sp_var_map, SP_VAR_COUNT);
-    SP_RegisterCmdTable(ctx, sp_cmd_table, SP_CMD_COUNT);
-    ctx->var_base = (void*)&motor;
-    ctx->get_time_fn = GetNowTime_ms;
-    ctx->get_status_flags_fn = sp_get_status_flags;
-    ctx->watchdog_trigger_fn = sp_watchdog_trigger;
-
-    SP_Time_t now = GetNowTime_ms();
-    ctx->boot_time_ms = now;
-    ctx->last_valid_frame_time_ms = now;
-    ctx->last_rx_byte_time_ms = now;
-}
+const uint8_t SP_CMD_COUNT = (sizeof(sp_cmd_table) / sizeof(sp_cmd_table[0]));

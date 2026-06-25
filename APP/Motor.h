@@ -5,7 +5,7 @@
 #include "main.h"
 #include "PID.h"
 #include "SerialProtocol.h"
-#include "CAN.h"
+#include "CANProtocol.h"
 typedef enum __MotorMode
 {
     MM_NULL = 0,	// 空模式
@@ -144,8 +144,9 @@ typedef struct _MotorInfo
     AnticoggingCalibrationInfo_t AntiCogCal; // 抗齿槽校准状态
 
     ErrorMonitor_t em;  // 错误检测上下文 (迟滞计数器等)
-    CAN_Context_t can;  // CAN协议上下文
-    SP_Context_t sp;    // 串口协议上下文
+    VarContext_t  var_ctx;  // 共享变量上下文 (CAN和串口协议共用)
+    CAN_Context_t can;      // CAN协议上下文
+    SP_Context_t sp;        // 串口协议上下文
 }MotorInfo;
 
 void OpenPWM(void);
