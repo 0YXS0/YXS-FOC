@@ -197,23 +197,6 @@ SP_Result_t SP_ProcessByte(SP_Context_t* ctx, uint8_t data)
 /// @param ctx 协议上下文
 /// @param cmd 命令码
 /// @return 找到返回表条目指针 未找到返回 NULL
-static const SP_CmdInfo_t* sp_find_cmd(const SP_Context_t* ctx, uint8_t cmd)
-{
-    uint8_t lo = 0, hi = ctx->cmd_count;
-    while(lo < hi)
-    {
-        uint8_t mid = (lo + hi) >> 1;
-        if(ctx->cmd_table[mid].cmd < cmd)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    if(lo < ctx->cmd_count && ctx->cmd_table[lo].cmd == cmd)
-        return &ctx->cmd_table[lo];
-    return NULL;
-}
-
-/// @brief 处理完整接收的协议帧 (主机重试使用新 SeqID，从机无需重复检测)
 /// @brief 处理完整接收的协议帧 调度到注册的命令处理函数
 /// @param ctx 协议上下文
 static void SP_HandleValidFrame(SP_Context_t* ctx)
@@ -226,9 +209,10 @@ static void SP_HandleValidFrame(SP_Context_t* ctx)
 
     if(ctx->frame_to == SP_BROADCAST_ADDR && ctx->frame_cmd != SP_CMD_DISCOVERY) return;
 
-    const SP_CmdInfo_t* entry = sp_find_cmd(ctx, ctx->frame_cmd);
+    ctx->cmd_ctx.data = ctx;
+    CmdEntry_t* entry = CmdDispatch_Find(&ctx->cmd_ctx, ctx->frame_cmd);
     if(entry)
-        entry->handler(ctx);
+        entry->handler(&ctx->cmd_ctx);
     else
         SP_SendNak(ctx, SP_NAK_UNSUPPORTED_CMD);
 }
@@ -303,9 +287,6 @@ void SP_WatchdogCheck(SP_Context_t* ctx)
 
     SP_Time_t now = ctx->get_time_fn( );
 
-    /* 上电 5 秒抑制期 (使用有符号差值防溢出) */
-    if(now - ctx->boot_time_ms < 5000) return;
-
     uint32_t effective = ctx->watchdog_timeout_ms;
     if(ctx->stream.active)
     {
@@ -319,8 +300,8 @@ void SP_WatchdogCheck(SP_Context_t* ctx)
     if(ctx->watchdog_triggered) return;
 
     ctx->watchdog_triggered = 1;
-    if(ctx->watchdog_trigger_fn)
-        ctx->watchdog_trigger_fn(ctx);
+    if(ctx->wdg_action_fn)
+        ctx->wdg_action_fn(ctx->var_ctx->var_base);
 }
 
 /// @brief 初始化协议上下文
@@ -329,8 +310,8 @@ void SP_WatchdogCheck(SP_Context_t* ctx)
 /// @param rx_buf 接收环形缓冲区
 /// @param tx_buf 发送环形缓冲区
 void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_buf,
-             const SP_CmdInfo_t* cmd_table, uint8_t cmd_count,
-             SP_GetStatusFlagsFn_t get_flags, SP_WatchdogTriggerFn_t wdg_trigger,
+             const CmdContext_t* cmd_ctx,
+    SP_GetStatusFlagsFn_t get_flags, WdgActionFn_t wdg_action,
              VarContext_t* vctx)
 {
     memset(ctx, 0, sizeof(SP_Context_t));
@@ -343,13 +324,12 @@ void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_
     /* 指向共享变量上下文 */
     ctx->var_ctx = vctx;
 
-    /* 注册命令表 */
-    ctx->cmd_table = cmd_table;
-    ctx->cmd_count = cmd_count;
+    /* 复制命令上下文 */
+    ctx->cmd_ctx = *cmd_ctx;
 
     /* 注册应用层回调 */
     ctx->get_status_flags_fn = get_flags;
-    ctx->watchdog_trigger_fn = wdg_trigger;
+    ctx->wdg_action_fn = wdg_action;
     ctx->get_time_fn = GetNowTime_ms;
 
     /* 初始化时间戳 */
@@ -357,16 +337,6 @@ void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_
     ctx->boot_time_ms = now;
     ctx->last_valid_frame_time_ms = now;
     ctx->last_rx_byte_time_ms = now;
-}
-
-/// @brief 注册命令处理表 (表须按 cmd 升序排列)
-/// @param ctx 协议上下文
-/// @param table 命令信息表
-/// @param count 表条目数
-void SP_RegisterCmdTable(SP_Context_t* ctx, const SP_CmdInfo_t* table, uint8_t count)
-{
-    ctx->cmd_table = table;
-    ctx->cmd_count = count;
 }
 
 /*------------------事件通知------------------*/

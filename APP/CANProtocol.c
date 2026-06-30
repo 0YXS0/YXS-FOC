@@ -9,11 +9,14 @@
 /// @param id 命令表条目数
 /// @param vctx 变量上下文
 /// @param rx_rb 接收环形缓冲区
-void CAN_ProtocolInit(CAN_Context_t* ctx, uint8_t id, VarContext_t* vctx, lwrb_t* rx_rb)
+void CAN_ProtocolInit(CAN_Context_t* ctx, uint8_t id, VarContext_t* vctx, lwrb_t* rx_rb,
+                       const CmdContext_t* cmd_ctx, WdgActionFn_t wdg_action)
 {
     ctx->var_ctx = vctx;
     ctx->rx_rb = rx_rb;
     ctx->id = id;
+    ctx->cmd_ctx = *cmd_ctx;
+    ctx->wdg_action_fn = wdg_action;
     ctx->state = CAN_STATE_DISCONNECTED;
     ctx->warning_changed_flag = 0;
     ctx->heartbeat_data_index = 25;
@@ -304,24 +307,12 @@ void CAN_Process(CAN_Context_t* ctx)
     }
 }
 
-void CAN_RegisterCmdTable(CAN_Context_t* ctx, const CAN_CmdEntry_t* table, uint8_t count)
-{
-    ctx->cmd_table = table;
-    ctx->cmd_count = count;
-}
-
 void CanCommandAnalyze(CAN_Context_t* ctx, can_receive_message_struct* msg)
 {
     uint8_t cmd = msg->rx_sfid & 0x1F;
-    uint8_t lo = 0, hi = ctx->cmd_count;
-    while(lo < hi)
-    {
-        uint8_t mid = (lo + hi) >> 1;
-        if(ctx->cmd_table[mid].cmd < cmd)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    if(lo < ctx->cmd_count && ctx->cmd_table[lo].cmd == cmd)
-        ctx->cmd_table[lo].handler(ctx, msg);
+    ctx->rx_msg = msg;
+    ctx->cmd_ctx.data = ctx;
+    CmdEntry_t* entry = CmdDispatch_Find(&ctx->cmd_ctx, cmd);
+    if(entry)
+        entry->handler(&ctx->cmd_ctx);
 }

@@ -98,12 +98,14 @@ int main(void)
     UpdatePIDInfo(&motor);	// 更新PID参数
     VarContextInit(&motor.var_ctx, var_map, VAR_COUNT, &motor); // 初始化变量上下文
     CanConfig( );	// CAN硬件初始化
-    CAN_ProtocolInit(&motor.can, motor.MotorID, &motor.var_ctx, &CANRxRingBuffer);  // CAN协议初始化
-    CAN_RegisterCmdTable(&motor.can, can_cmd_table, CAN_CMD_COUNT);  // 注册CAN命令分派表
     UsartConfig( ); // 串口初始化
     Log_Init( );    // 日志模块初始化
+    CmdContextInit(&motor.can.cmd_ctx, can_cmd_table, CAN_CMD_COUNT);
+    CAN_ProtocolInit(&motor.can, motor.MotorID, &motor.var_ctx, &CANRxRingBuffer,
+        &motor.can.cmd_ctx, Wdg_SafetyAction);  // CAN协议初始化
+    CmdContextInit(&motor.sp.cmd_ctx, sp_cmd_table, SP_CMD_COUNT);
     SP_Init(&motor.sp, motor.MotorID, &Usart1RxRingBuffer, &Usart1TxRingBuffer,
-        sp_cmd_table, SP_CMD_COUNT, sp_get_status_flags, sp_watchdog_trigger,
+        &motor.sp.cmd_ctx, sp_get_status_flags, Wdg_SafetyAction,
         &motor.var_ctx);  // 串口协议初始化
 
     motor.LimitCurrent = motor.MaxCurrent;	// 电流限制
@@ -141,10 +143,10 @@ int main(void)
         SP_StreamProcess(&motor.sp);  // 串口数据流处理
         /// @brief 处理串口接收的数据（协议帧解析与分发）
         SP_Process(&motor.sp);
-        CAN_Process(&motor.can);          // CAN帧处理
-        CAN_WatchdogCheck(&motor.can);    // CAN看门狗检查
-        SP_FlushEvents(&motor.sp);    // 刷新待发送事件
-        SP_WatchdogCheck(&motor.sp);  // 通信看门狗检查
+        CAN_Process(&motor.can);    // CAN帧处理
+        CAN_WatchdogCheck(&motor.can);  // CAN看门狗检查
+        SP_FlushEvents(&motor.sp);      // 刷新待发送事件
+        SP_WatchdogCheck(&motor.sp);    // 通信看门狗检查
         UsartFlushBuffer( );    // 发送串口环形缓冲区数据
 
         /* 看门狗延时强制停机：触发后超时仍未恢复通信则强制关PWM */

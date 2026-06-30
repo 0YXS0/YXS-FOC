@@ -4,6 +4,7 @@
 #include "gd32f30x_can.h"
 #include "Variable.h"
 #include "lwrb/lwrb.h"
+#include "CmdDispatch.h"
 
 /// @brief CAN协议命令码
 typedef enum __CanCommand
@@ -32,25 +33,17 @@ typedef enum _CAN_ConnState
     CAN_STATE_SILENT       = 2,  // 静默（被拒绝/超时后，仅监听）
 } CAN_ConnState_t;
 
-/*------------------前向声明------------------*/
-typedef struct _CAN_Context CAN_Context_t;
-
-/* 命令处理器类型 */
-typedef void (*CAN_CmdHandler_t)(CAN_Context_t* ctx, can_receive_message_struct* msg);
-
-typedef struct
-{
-    uint8_t           cmd;
-    CAN_CmdHandler_t  handler;
-} CAN_CmdEntry_t;
+/* 看门狗安全动作回调 */
+typedef void (*WdgActionFn_t)(void* param);
 
 /*------------------CAN协议上下文------------------*/
 typedef struct _CAN_Context
 {
     const VarContext_t* var_ctx;                // 指向共享变量上下文的指针
     lwrb_t*             rx_rb;                  // 接收环形缓冲区
-    const CAN_CmdEntry_t* cmd_table;            // 命令分派表
-    uint8_t             cmd_count;              // 命令表条目数
+    can_receive_message_struct* rx_msg;         // 当前接收帧（供命令处理器通过ctx访问）
+    CmdContext_t        cmd_ctx;                // 命令上下文（table + count）
+    WdgActionFn_t       wdg_action_fn;          // 看门狗安全动作回调
     uint8_t             id;                     // CAN节点ID
     CAN_ConnState_t     state;
     uint8_t             warning_changed_flag;   // 心跳帧 WarningChangedFlag
@@ -65,7 +58,8 @@ typedef struct _CAN_Context
 } CAN_Context_t;
 
 /*------------------协议层 API------------------*/
-void CAN_ProtocolInit(CAN_Context_t* ctx, uint8_t id, VarContext_t* vctx, lwrb_t* rx_rb);
+void CAN_ProtocolInit(CAN_Context_t* ctx, uint8_t id, VarContext_t* vctx, lwrb_t* rx_rb,
+    const CmdContext_t* cmd_ctx, WdgActionFn_t wdg_action);
 void CAN_ReconfigFilter(CAN_Context_t* ctx, CAN_ConnState_t state);
 void CAN_SendHeartbeat(CAN_Context_t* ctx, uint8_t cur_mode, uint16_t error_info);
 void CAN_SendWriteResponse(CAN_Context_t* ctx, uint8_t req_cmd, uint8_t result);
@@ -75,9 +69,7 @@ void CAN_HeartbeatCheck(CAN_Context_t* ctx, uint8_t heartbeat_flag, uint8_t hear
                          uint8_t cur_mode, uint16_t error_info);
 void CAN_HostBroadcastCheck(CAN_Context_t* ctx, uint8_t heartbeat_cycle);
 void CAN_ConnStateMachine(CAN_Context_t* ctx);
-void CAN_WatchdogCheck(CAN_Context_t* ctx);
 void CAN_Process(CAN_Context_t* ctx);
-void CAN_RegisterCmdTable(CAN_Context_t* ctx, const CAN_CmdEntry_t* table, uint8_t count);
 void CanCommandAnalyze(CAN_Context_t* ctx, can_receive_message_struct* msg);
 
 #endif

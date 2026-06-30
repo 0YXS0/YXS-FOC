@@ -136,8 +136,10 @@ const uint8_t VAR_COUNT = (sizeof(var_map) / sizeof(var_map[0]));
 /*------------------CAN 命令处理函数------------------*/
 
 /// @brief 0x01 紧急停止
-static void CAN_CmdEmergencyStop(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdEmergencyStop(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     if(msg->rx_dlen < 4) return;
     uint32_t magic = *(uint32_t*)msg->rx_data;
     if(magic != 0x53544F50) return;
@@ -147,16 +149,20 @@ static void CAN_CmdEmergencyStop(CAN_Context_t* ctx, can_receive_message_struct*
 }
 
 /// @brief 0x02 主机广播帧
-static void CAN_CmdHostBroadcast(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdHostBroadcast(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     (void)msg;
     ctx->host_broadcast_last_ms = GetNowTime_ms();
     ctx->host_broadcast_missed = 0;
 }
 
 /// @brief 0x03 软复位
-static void CAN_CmdSoftReset(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdSoftReset(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     (void)ctx;
     if(msg->rx_dlen < 4) return;
     uint32_t magic = *(uint32_t*)msg->rx_data;
@@ -171,15 +177,19 @@ static void CAN_CmdSoftReset(CAN_Context_t* ctx, can_receive_message_struct* msg
 }
 
 /// @brief 0x04 连接请求 (收到其他从机的请求，记录其NodeID)
-static void CAN_CmdConnectRequest(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdConnectRequest(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     uint8_t rx_node = (msg->rx_sfid >> 5) & 0x3F;
     ctx->listened_ids_bitmap |= ((uint64_t)1 << rx_node);
 }
 
 /// @brief 0x05 连接响应
-static void CAN_CmdConnectResponse(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdConnectResponse(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     if(msg->rx_dlen < 5) return;
 
     uint32_t* uid = (uint32_t*)MCU_UID_ADDR;
@@ -209,8 +219,10 @@ static void CAN_CmdConnectResponse(CAN_Context_t* ctx, can_receive_message_struc
 }
 
 /// @brief 0x06 主动节点发现
-static void CAN_CmdNodeDiscovery(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdNodeDiscovery(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     (void)msg;
     if(ctx->state == CAN_STATE_SILENT)
     {
@@ -222,8 +234,10 @@ static void CAN_CmdNodeDiscovery(CAN_Context_t* ctx, can_receive_message_struct*
 }
 
 /// @brief 0x07 主机主动连接
-static void CAN_CmdHostConnect(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdHostConnect(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     if(msg->rx_dlen < 5) return;
 
     uint32_t* uid = (uint32_t*)MCU_UID_ADDR;
@@ -246,8 +260,10 @@ static void CAN_CmdHostConnect(CAN_Context_t* ctx, can_receive_message_struct* m
 }
 
 /// @brief 0x08 读取变量
-static void CAN_CmdReadVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdReadVar(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     MotorInfo* m = PARENT(ctx);
     uint8_t resp[8];
     uint8_t resp_len = 0;
@@ -277,8 +293,10 @@ static void CAN_CmdReadVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
 }
 
 /// @brief 0x0A 写入变量
-static void CAN_CmdWriteVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdWriteVar(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     if(msg->rx_dlen < 2) return;
 
     uint8_t var_idx = msg->rx_data[0];
@@ -311,8 +329,10 @@ static void CAN_CmdWriteVar(CAN_Context_t* ctx, can_receive_message_struct* msg)
 }
 
 /// @brief 0x0C 保存配置到Flash
-static void CAN_CmdSaveConfig(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdSaveConfig(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     (void)msg;
     MotorInfo* m = PARENT(ctx);
     uint8_t result = 0;
@@ -350,8 +370,10 @@ static void CAN_CmdSaveConfig(CAN_Context_t* ctx, can_receive_message_struct* ms
 }
 
 /// @brief 0x0D 断开连接
-static void CAN_CmdDisconnect(CAN_Context_t* ctx, can_receive_message_struct* msg)
+static void CAN_CmdDisconnect(CmdContext_t* cmd_ctx)
 {
+    CAN_Context_t* ctx = (CAN_Context_t*)cmd_ctx->data;
+    can_receive_message_struct* msg = ctx->rx_msg;
     (void)msg;
     ctx->state = CAN_STATE_SILENT;
     ctx->conn_retry_count = 0;
@@ -363,7 +385,7 @@ static void CAN_CmdDisconnect(CAN_Context_t* ctx, can_receive_message_struct* ms
 /*------------------CAN 命令分派表------------------*/
 
 /* 按 cmd 升序排列 (供二分查找) */
-const CAN_CmdEntry_t can_cmd_table[ ] = {
+const CmdEntry_t can_cmd_table[ ] = {
     { CanCmd_EmergencyStop,   CAN_CmdEmergencyStop },
     { CanCmd_HostBroadcast,   CAN_CmdHostBroadcast },
     { CanCmd_SoftReset,       CAN_CmdSoftReset },
@@ -382,38 +404,14 @@ void CAN_WatchdogCheck(CAN_Context_t* ctx)
 {
     if(!ctx->can_watchdog_triggered) return;
     ctx->can_watchdog_triggered = 0;
-
-    MotorInfo* m = PARENT(ctx);
-    switch(m->CurMode)
-    {
-    case MM_CurrentControl:
-        m->TargetCurrent = 0.0f;
-        break;
-    case MM_SpeedControl:
-        m->AxisTargetSpeed = 0.0f;
-        break;
-    case MM_PositionControl:
-        break;
-    case MM_DetectingResistance:
-    case MM_DetectingInductance:
-    case MM_EncoderCalibration:
-    case MM_AnticoggingCalibration:
-    case MM_OpenLoopVF:
-    case MM_OpenLoopIF:
-        m->NextMode = MM_NULL;
-        break;
-    default:
-        break;
-    }
-
-    m->wdg_trigger_time_ms = (uint32_t)GetNowTime_ms( );
-    Log_Error(LogIndex_Wdg_Timeout);
-    { uint8_t reason = 0; SP_EventNotify(&m->sp, SP_EVENT_WDG_TIMEOUT, &reason, 1); }
+    if(ctx->wdg_action_fn)
+        ctx->wdg_action_fn((MotorInfo*)ctx->var_ctx->var_base);
 }
 
 /// @brief 处理 0x00 紧急停止
-static void SP_CmdEmergencyStop(SP_Context_t* ctx)
+static void SP_CmdEmergencyStop(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     if(ctx->frame_len < 4) return;
     uint32_t magic = *(uint32_t*)ctx->frame_data;
     if(magic != 0x53544F50) return;
@@ -423,8 +421,9 @@ static void SP_CmdEmergencyStop(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x03 保存配置
-static void SP_CmdSave(SP_Context_t* ctx)
+static void SP_CmdSave(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     uint8_t resp[2];
     uint8_t result = 0;
     MotorInfo* m = PARENT(ctx);
@@ -464,8 +463,9 @@ static void SP_CmdSave(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x05 批量写入变量
-static void SP_CmdWriteVar(SP_Context_t* ctx)
+static void SP_CmdWriteVar(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     uint8_t resp[1 + 2 * SP_MAX_STREAM_VARS];
     uint8_t resp_len = 1;
     resp[0] = SP_GetStatusFlags(ctx);
@@ -515,8 +515,9 @@ static void SP_CmdWriteVar(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x0D 批量读取变量
-static void SP_CmdReadVar(SP_Context_t* ctx)
+static void SP_CmdReadVar(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     uint8_t resp[1 + SP_MAX_DATA_LEN];
     uint16_t data_len = 0;
     resp[0] = SP_GetStatusFlags(ctx);
@@ -538,8 +539,9 @@ static void SP_CmdReadVar(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x07 系统复位
-static void SP_CmdReset(SP_Context_t* ctx)
+static void SP_CmdReset(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     if(ctx->frame_len < 4)
     {
         SP_SendNak(ctx, SP_NAK_INVALID_LEN);
@@ -563,8 +565,9 @@ static void SP_CmdReset(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x0F 数据流配置
-static void SP_CmdStreamCfg(SP_Context_t* ctx)
+static void SP_CmdStreamCfg(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     if(ctx->frame_len < 2)
     {
         SP_SendNak(ctx, SP_NAK_INVALID_LEN);
@@ -623,8 +626,9 @@ static void SP_CmdStreamCfg(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x14 批量变量组读取
-static void SP_CmdBatchRead(SP_Context_t* ctx)
+static void SP_CmdBatchRead(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     uint8_t data[1 + SP_MAX_DATA_LEN];
     uint16_t data_len = 0;
     data[0] = SP_GetStatusFlags(ctx);
@@ -646,8 +650,9 @@ static void SP_CmdBatchRead(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x21 Ping
-static void SP_CmdPing(SP_Context_t* ctx)
+static void SP_CmdPing(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     uint8_t resp = SP_GetStatusFlags(ctx);
     SP_SendFrame(ctx, ctx->frame_from, SP_CMD_PING_RESP, ctx->frame_seqid, &resp, 1);
 }
@@ -658,8 +663,9 @@ static void SP_CmdPing(SP_Context_t* ctx)
 #define SP_LONG_WRITE_CHUNK 243
 
 /// @brief 处理 0x0B 长数据读取 (逐片流式，无中间缓冲)
-static void SP_CmdLongRead(SP_Context_t* ctx)
+static void SP_CmdLongRead(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     if(ctx->frame_len < 3)
     {
         SP_SendNak(ctx, SP_NAK_INVALID_LEN);
@@ -668,7 +674,7 @@ static void SP_CmdLongRead(SP_Context_t* ctx)
 
     uint8_t  var_idx  = ctx->frame_data[0];
     uint16_t read_len = ctx->frame_data[1] | ((uint16_t)ctx->frame_data[2] << 8);
-    const SP_VarInfo_t* v = &ctx->var_ctx->var_map[var_idx];
+    const VarInfo_t* v = &ctx->var_ctx->var_map[var_idx];
 
     if(!v->read_fn)
     {
@@ -708,8 +714,9 @@ static void SP_CmdLongRead(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x12 长数据写入 (逐片流式，无累积缓冲)
-static void SP_CmdLongWrite(SP_Context_t* ctx)
+static void SP_CmdLongWrite(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     if(ctx->frame_len < 5)
     {
         SP_SendNak(ctx, SP_NAK_INVALID_LEN);
@@ -720,7 +727,7 @@ static void SP_CmdLongWrite(SP_Context_t* ctx)
     uint8_t  total_frags = ctx->frame_data[3];
     uint8_t  frag_seq    = ctx->frame_data[4];
     uint16_t frag_len    = ctx->frame_len - 5;
-    const SP_VarInfo_t* v = &ctx->var_ctx->var_map[var_idx];
+    const VarInfo_t* v = &ctx->var_ctx->var_map[var_idx];
 
     if(!v->write_fn) { SP_SendNak(ctx, SP_NAK_UNSUPPORTED_CMD); return; }
 
@@ -735,8 +742,9 @@ static void SP_CmdLongWrite(SP_Context_t* ctx)
 /*------------------设备发现与UID------------------*/
 
 /// @brief 处理 0x09 设备发现 (广播)
-static void SP_CmdDiscovery(SP_Context_t* ctx)
+static void SP_CmdDiscovery(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     MotorInfo* m = PARENT(ctx);
 
     for(uint8_t i = 0; i < ctx->frame_len; i++)
@@ -757,8 +765,9 @@ static void SP_CmdDiscovery(SP_Context_t* ctx)
 }
 
 /// @brief 处理 0x01 UID 定位写入
-static void SP_CmdUIDWrite(SP_Context_t* ctx)
+static void SP_CmdUIDWrite(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     /* 格式: [var_idx(1B)] [value] [MCU_UID(12B)] */
     if(ctx->frame_len < 14)
     {
@@ -804,8 +813,9 @@ static void SP_CmdUIDWrite(SP_Context_t* ctx)
 /*------------------事件通知------------------*/
 
 /// @brief 处理 0x1F 事件通知配置
-static void SP_CmdEventCfg(SP_Context_t* ctx)
+static void SP_CmdEventCfg(CmdContext_t* cmd_ctx)
 {
+    SP_Context_t* ctx = (SP_Context_t*)cmd_ctx->data;
     if(ctx->frame_len < 3)
     {
         SP_SendNak(ctx, SP_NAK_INVALID_LEN);
@@ -828,6 +838,29 @@ static void SP_CmdEventCfg(SP_Context_t* ctx)
 }
 
 /*------------------应用层回调 (供协议框架) ------------------*/
+
+/// @brief 看门狗安全动作（CAN和串口共享）
+void Wdg_SafetyAction(void* param)
+{
+    MotorInfo* m = (MotorInfo*)param;
+    switch(m->CurMode)
+    {
+    case MM_CurrentControl: m->TargetCurrent = 0.0f; break;
+    case MM_SpeedControl:   m->AxisTargetSpeed = 0.0f; break;
+    case MM_PositionControl: break;
+    case MM_DetectingResistance:
+    case MM_DetectingInductance:
+    case MM_EncoderCalibration:
+    case MM_AnticoggingCalibration:
+    case MM_OpenLoopVF:
+    case MM_OpenLoopIF:
+        m->NextMode = MM_NULL; break;
+    default: break;
+    }
+    m->wdg_trigger_time_ms = (uint32_t)GetNowTime_ms( );
+    Log_Error(LogIndex_Wdg_Timeout);
+    { uint8_t reason = 0; SP_EventNotify(&m->sp, SP_EVENT_WDG_TIMEOUT, &reason, 1); }
+}
 
 uint8_t sp_get_status_flags(const SP_Context_t* ctx)
 {
@@ -874,19 +907,19 @@ void sp_watchdog_trigger(const SP_Context_t* ctx)
 /*------------------命令表------------------*/
 
 /* 命令表须按 cmd 升序排列 (供二分查找) */
-const SP_CmdInfo_t sp_cmd_table[ ] = {
-    { SP_CMD_EMERGENCY_STOP, SP_CMD_FLAG_NONE,  SP_CmdEmergencyStop },  /* 0x00 */
-    { SP_CMD_UID_WRITE,      SP_CMD_FLAG_WRITE, SP_CmdUIDWrite },       /* 0x01 */
-    { SP_CMD_SAVE,           SP_CMD_FLAG_WRITE, SP_CmdSave },           /* 0x03 */
-    { SP_CMD_WRITE_VAR,      SP_CMD_FLAG_WRITE, SP_CmdWriteVar },       /* 0x05 */
-    { SP_CMD_RESET,          SP_CMD_FLAG_NONE,  SP_CmdReset },          /* 0x07 */
-    { SP_CMD_DISCOVERY,      SP_CMD_FLAG_NONE,  SP_CmdDiscovery },      /* 0x09 */
-    { SP_CMD_LONG_READ,      SP_CMD_FLAG_NONE,  SP_CmdLongRead },       /* 0x0B */
-    { SP_CMD_READ_VAR,       SP_CMD_FLAG_NONE,  SP_CmdReadVar },        /* 0x0D */
-    { SP_CMD_STREAM_CFG,     SP_CMD_FLAG_NONE,  SP_CmdStreamCfg },      /* 0x0F */
-    { SP_CMD_LONG_WRITE,     SP_CMD_FLAG_WRITE, SP_CmdLongWrite },      /* 0x12 */
-    { SP_CMD_BATCH_READ,     SP_CMD_FLAG_NONE,  SP_CmdBatchRead },      /* 0x14 */
-    { SP_CMD_EVENT_CFG,      SP_CMD_FLAG_NONE,  SP_CmdEventCfg },       /* 0x1F */
-    { SP_CMD_PING,           SP_CMD_FLAG_NONE,  SP_CmdPing },           /* 0x21 */
+const CmdEntry_t sp_cmd_table[ ] = {
+    { SP_CMD_EMERGENCY_STOP,  SP_CmdEmergencyStop },  /* 0x00 */
+    { SP_CMD_UID_WRITE,       SP_CmdUIDWrite },       /* 0x01 */
+    { SP_CMD_SAVE,            SP_CmdSave },           /* 0x03 */
+    { SP_CMD_WRITE_VAR,       SP_CmdWriteVar },       /* 0x05 */
+    { SP_CMD_RESET,           SP_CmdReset },          /* 0x07 */
+    { SP_CMD_DISCOVERY,       SP_CmdDiscovery },      /* 0x09 */
+    { SP_CMD_LONG_READ,       SP_CmdLongRead },       /* 0x0B */
+    { SP_CMD_READ_VAR,        SP_CmdReadVar },        /* 0x0D */
+    { SP_CMD_STREAM_CFG,      SP_CmdStreamCfg },      /* 0x0F */
+    { SP_CMD_LONG_WRITE,      SP_CmdLongWrite },      /* 0x12 */
+    { SP_CMD_BATCH_READ,      SP_CmdBatchRead },      /* 0x14 */
+    { SP_CMD_EVENT_CFG,       SP_CmdEventCfg },       /* 0x1F */
+    { SP_CMD_PING,            SP_CmdPing },           /* 0x21 */
 };
 const uint8_t SP_CMD_COUNT = (sizeof(sp_cmd_table) / sizeof(sp_cmd_table[0]));

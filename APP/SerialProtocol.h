@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "lwrb/lwrb.h"
 #include "Variable.h"
+#include "CmdDispatch.h"
 
 /*------------------协议常量------------------*/
 #define SP_START_BYTE         0xAA
@@ -90,12 +91,6 @@ typedef enum _SP_Command
 #define SP_TYPE_STRING   VAR_TYPE_STRING
 #define SP_TYPE_INVALID  0x00
 
-typedef VarType_t  SP_VarType_t;
-typedef VarPerm_t  SP_Permission_t;
-#define SP_PERM_NONE        0
-#define SP_PERM_READ_ONLY   VAR_PERM_READ_ONLY
-#define SP_PERM_READ_WRITE  VAR_PERM_READ_WRITE
-
 /*------------------NAK 原因码------------------*/
 typedef enum _SP_NAKReason
 {
@@ -135,8 +130,6 @@ typedef enum _SP_Result
     SP_ERR_OVF = -3,    // 数据长度超过最大值，丢弃当前帧
 } SP_Result_t;
 
-/* 变量读写内部结果码 */
-
 /* 事件码 (uint16_t 位掩码，每个 bit 代表一个独立事件，可直接用于掩码过滤) */
 typedef enum _SP_EventCode
 {
@@ -165,28 +158,8 @@ typedef struct SP_Context SP_Context_t;
 typedef uint64_t SP_Time_t;
 typedef SP_Time_t(*SP_GetTimeFn_t)(void);
 
-/*------------------回调函数类型------------------*/
-typedef VarReadFn_t  SP_VarReadFn_t;
-typedef VarWriteFn_t SP_VarWriteFn_t;
-typedef void (*SP_CmdHandler_t) (SP_Context_t* ctx);
-
-/*--- 应用层回调类型 ---*/
 typedef uint8_t(*SP_GetStatusFlagsFn_t)(const SP_Context_t* ctx);
-typedef void (*SP_WatchdogTriggerFn_t)(const SP_Context_t* ctx);
-
-/*------------------变量映射条目------------------*/
-typedef VarInfo_t SP_VarInfo_t;
-
-/*------------------命令映射条目------------------*/
-#define SP_CMD_FLAG_NONE      0x00
-#define SP_CMD_FLAG_WRITE     0x01	/* 写入类命令 (需重复帧检测 + 响应缓存) */
-
-typedef struct _SP_CmdInfo
-{
-    uint8_t          cmd;      /* 命令码 */
-    uint8_t          flags;    /* SP_CMD_FLAG_xxx 组合 */
-    SP_CmdHandler_t  handler;  /* 命令处理函数 */
-} SP_CmdInfo_t;
+typedef void (*WdgActionFn_t)(void* param);
 
 /*------------------协议上下文------------------*/
 typedef struct SP_Context
@@ -247,22 +220,19 @@ typedef struct SP_Context
 
     /* 注册表 */
     const VarContext_t* var_ctx; /* 指向共享变量上下文的指针 */
-    const SP_CmdInfo_t* cmd_table; /* 命令调度表 (按cmd升序排列) */
-    uint8_t cmd_count; /* 命令表条目数 */
+    CmdContext_t cmd_ctx;          /* 命令上下文 (table + count) */
 
     /* 应用层回调 (解耦 motor 依赖) */
     SP_GetStatusFlagsFn_t  get_status_flags_fn;  /* NULL → 仅内部标志位 */
-    SP_WatchdogTriggerFn_t watchdog_trigger_fn;  /* NULL → 仅置位不动作 */
+    WdgActionFn_t          wdg_action_fn;         /* 看门狗安全动作回调 */
     SP_GetTimeFn_t get_time_fn;        /* 获取当前时间 (ms) */
 } SP_Context_t;
 
 /*------------------API------------------*/
 void SP_Init(SP_Context_t* ctx, uint8_t device_addr, lwrb_t* rx_buf, lwrb_t* tx_buf,
-             const SP_CmdInfo_t* cmd_table, uint8_t cmd_count,
-             SP_GetStatusFlagsFn_t get_flags, SP_WatchdogTriggerFn_t wdg_trigger,
-             VarContext_t* vctx);
-void SP_RegisterVarMap(SP_Context_t* ctx, const VarInfo_t* map, uint8_t count);
-void SP_RegisterCmdTable(SP_Context_t* ctx, const SP_CmdInfo_t* table, uint8_t count);
+             const CmdContext_t* cmd_ctx,
+    SP_GetStatusFlagsFn_t get_flags, WdgActionFn_t wdg_action,
+    VarContext_t* vctx);
 
 /*------------------帧处理------------------*/
 SP_Result_t SP_ProcessByte(SP_Context_t* ctx, uint8_t data);
